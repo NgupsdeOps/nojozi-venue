@@ -481,6 +481,35 @@ export function Quote() {
 
             <div className="mt-4 flex items-baseline justify-between border-t border-[#e7dfd3] pt-4">
               <span className="text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                ESTIMATED EVENT TOTAL
+              </span>
+              <span className="font-serif text-3xl font-semibold text-[#9a6b26]">
+                R {totals.estimatedTotal.toLocaleString()}
+              </span>
+            </div>
+
+            <div className="mt-2 flex items-center justify-between text-xs text-[#4a4238]">
+              <span>Refundable Damage Deposit (separate, returned post-event)</span>
+              <span className="font-semibold">R {totals.damageDeposit.toLocaleString()}</span>
+            </div>
+
+            <div className="mt-4 rounded-lg border border-[#e7dfd3] bg-[#faf6f0] p-4 text-xs leading-relaxed text-[#4a4238]">
+              <div className="flex justify-between py-0.5">
+                <span>50% Non-Refundable Deposit Due Now:</span>
+                <strong>R {totals.depositDueNow.toLocaleString()}</strong>
+              </div>
+              <div className="flex justify-between py-0.5">
+                <span>Total Due Upfront (50% Deposit + R300 Refundable Damage Deposit):</span>
+                <strong>R {totals.totalUpfrontWithDamageDeposit.toLocaleString()}</strong>
+              </div>
+              <div className="flex justify-between py-0.5">
+                <span>50% Balance (Due on or before event date):</span>
+                <strong>R {totals.balanceDue.toLocaleString()}</strong>
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-baseline justify-between border-t border-[#e7dfd3] pt-4">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
                 ESTIMATED TOTAL
               </span>
               <span className="font-serif text-3xl font-semibold text-[#9a6b26]">

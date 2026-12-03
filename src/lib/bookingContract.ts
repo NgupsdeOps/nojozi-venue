@@ -194,7 +194,8 @@ export function calculateQuoteTotals(params: {
   const pkg = EVENT_PACKAGES.find((p) => p.label === params.eventPackageLabel) || EVENT_PACKAGES[0];
   const venueCost = pkg.unit === 'per_person' ? pkg.price * guests : pkg.price;
 
-  const catering = CATERING_OPTIONS.find((c) => c.title === params.cateringTitle) || CATERING_OPTIONS[0];
+  const catering =
+    CATERING_OPTIONS.find((c) => c.title === params.cateringTitle) || CATERING_OPTIONS[0];
   const cateringCost = catering.pricePerHead * guests;
 
   const decor = DECOR_OPTIONS.find((d) => d.label === params.decorLabel) || DECOR_OPTIONS[0];
@@ -211,6 +212,8 @@ export function calculateQuoteTotals(params: {
   const estimatedTotal = venueCost + cateringCost + decorCost + soundCost + extrasCost;
   const depositDueNow = Math.round(estimatedTotal * 0.5);
   const balanceDue = estimatedTotal - depositDueNow;
+  const damageDeposit = VENUE_DETAILS.damageDeposit; // R300 refundable
+  const totalUpfrontWithDamageDeposit = depositDueNow + damageDeposit;
 
   return {
     venueCost,
@@ -221,6 +224,8 @@ export function calculateQuoteTotals(params: {
     estimatedTotal,
     depositDueNow,
     balanceDue,
+    damageDeposit,
+    totalUpfrontWithDamageDeposit,
   };
 }
 
