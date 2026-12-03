@@ -1,40 +1,134 @@
-export function Terms() {
+import { Link } from 'react-router-dom';
+import { VENUE_DETAILS } from './lib/bookingContract';
+
+export default function Terms() {
   return (
-    <div className="bg-[#FAF7F2] min-h-screen py-16 px-6 font-sans text-stone-900">
-      <div className="max-w-4xl mx-auto bg-white border border-[#E8E2D9] p-8 md:p-12 shadow-sm">
-        <p className="text-xs uppercase tracking-widest text-stone-500 mb-2 font-medium">
-          LEGAL & VENUE GUIDELINES
+    <div className="mx-auto max-w-4xl px-6 py-14 text-neutral-900">
+      <div className="mb-10 border-b border-neutral-200 pb-6">
+        <p className="text-xs font-semibold uppercase tracking-widest text-neutral-500">
+          {VENUE_DETAILS.companyName}
         </p>
-        <h1 className="text-3xl md:text-4xl font-serif text-stone-950 mb-6">
-          Terms, Conditions & Policies
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+          Venue Booking Contract &amp; Terms
         </h1>
-        
-        <div className="space-y-6 text-xs md:text-sm text-stone-700 leading-relaxed">
-          <section>
-            <h2 className="text-lg font-serif text-stone-900 mb-2 font-semibold">1. Booking & Payment Terms</h2>
-            <p>
-              A 50% non-refundable deposit is required upon signing the agreement to secure your date. The remaining balance is due on or before the day of the event. Payments are processed via EFT to Nojozi Bookings (Capitec Bank, Acc: 1736397832). A refundable damage deposit of R300.00 is included in venue quotations.
-            </p>
-          </section>
+        <p className="mt-2 text-sm text-neutral-600">
+          Venue Address: {VENUE_DETAILS.address} • Phone / WhatsApp: {VENUE_DETAILS.phoneDisplay}
+        </p>
+      </div>
 
-          <section>
-            <h2 className="text-lg font-serif text-stone-900 mb-2 font-semibold">2. Cancellation Policy</h2>
-            <ul className="list-disc pl-5 space-y-1">
-              <li>Cancellations made more than 7 days prior to the event date will result in the forfeiture of the 50% deposit[cite: 6].</li>
-              <li>Cancellations made less than 7 days prior to the event date incur a charge of 30% of the total rental fee[cite: 6, 7].</li>
-            </ul>
-          </section>
+      <div className="space-y-8 text-sm leading-relaxed text-neutral-700">
+        <section>
+          <h2 className="text-lg font-semibold text-neutral-900">1. Payment Terms &amp; 50/50 Split</h2>
+          <ul className="mt-3 list-disc space-y-2 pl-5">
+            <li>
+              <strong>50% Non-Refundable Deposit:</strong> 50% of the total fee is payable upfront to
+              lock in your booking date.
+            </li>
+            <li>
+              <strong>50% Final Balance:</strong> The remaining 50% balance is due on or before the
+              event date.
+            </li>
+            <li>
+              <strong>Cleaning &amp; Damage Deposit:</strong> A cleaning charge is included in the
+              venue fee, and a <strong>R300.00 refundable damage deposit</strong> applies.
+            </li>
+            <li>
+              <strong>Maximum Capacity:</strong> The venue accommodates up to{' '}
+              <strong>{VENUE_DETAILS.maxGuests} guests</strong>. Any special or premium catering
+              must be agreed in writing and may incur additional charges.
+            </li>
+          </ul>
+        </section>
 
-          <section>
-            <h2 className="text-lg font-serif text-stone-900 mb-2 font-semibold">3. Venue Rules & Restrictions</h2>
-            <p>
-              The client agrees not to cause any property damage, adhere to noise regulations, and ensure all guests comply with venue policies. Canned and plastic beverages are permitted; glass bottles are prohibited unless specially discussed. The venue reserves the right to refuse entry or eject any guest whose conduct is deemed inappropriate[cite: 7].
-            </p>
-          </section>
-        </div>
+        <section className="rounded-xl border border-neutral-200 bg-neutral-50 p-5">
+          <h2 className="text-lg font-semibold text-neutral-900">2. EFT Banking Details</h2>
+          <p className="mt-2 text-neutral-600">
+            Please use your <strong>Name &amp; Surname + Booking Reference</strong> as the payment
+            reference and share proof of payment via WhatsApp ({VENUE_DETAILS.phoneDisplay}).
+          </p>
+          <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <dt className="text-xs uppercase text-neutral-500">Bank</dt>
+              <dd className="font-medium text-neutral-900">{VENUE_DETAILS.bank.bankName}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase text-neutral-500">Account Holder</dt>
+              <dd className="font-medium text-neutral-900">{VENUE_DETAILS.bank.accountHolder}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase text-neutral-500">Account Type</dt>
+              <dd className="font-medium text-neutral-900">{VENUE_DETAILS.bank.accountType}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase text-neutral-500">Account Number</dt>
+              <dd className="font-medium text-neutral-900">{VENUE_DETAILS.bank.accountNumber}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase text-neutral-500">Branch Code</dt>
+              <dd className="font-medium text-neutral-900">{VENUE_DETAILS.bank.branchCode}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section>
+          <h2 className="text-lg font-semibold text-neutral-900">3. Cancellation Policy</h2>
+          <ul className="mt-3 list-disc space-y-2 pl-5">
+            <li>
+              <strong>More than 7 days before the event date:</strong> The client forfeits the
+              deposit.
+            </li>
+            <li>
+              <strong>Less than 7 days before the event date:</strong> The client is liable for{' '}
+              <strong>30% of the total rental fee</strong>.
+            </li>
+            <li>
+              <strong>Venue cancellation:</strong> If the venue cancels due to unforeseen
+              circumstances, any deposits and payments made by the client will be refunded.
+            </li>
+          </ul>
+        </section>
+
+        <section>
+          <h2 className="text-lg font-semibold text-neutral-900">
+            4. Use of Venue, Beverages, Liability &amp; Governing Law
+          </h2>
+          <ul className="mt-3 list-disc space-y-2 pl-5">
+            <li>
+              Clients must not damage venue property and must follow venue rules on noise levels,
+              decorations, catering, and guest conduct. Management may refuse entry or eject
+              guests displaying inappropriate conduct.
+            </li>
+            <li>
+              <strong>Beverages:</strong> Only <strong>canned or plastic beverages</strong> are
+              permitted; glass bottles are prohibited unless agreed in advance.
+            </li>
+            <li>
+              <strong>Insurance &amp; Liability:</strong> Clients are responsible for event insurance
+              where needed. The venue is not liable for loss, damage, or injury unless caused by
+              gross negligence or wilful misconduct of the venue.
+            </li>
+            <li>
+              <strong>Governing Law:</strong> Governed by the laws of{' '}
+              <strong>South Africa in the province of Gauteng</strong>.
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <div className="mt-10 flex flex-wrap gap-4 border-t border-neutral-200 pt-6">
+        <Link
+          to="/quote"
+          className="rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-neutral-800"
+        >
+          Proceed to Booking Form
+        </Link>
+        <Link
+          to="/contact"
+          className="rounded-lg border border-neutral-300 px-5 py-2.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
+        >
+          Contact &amp; Enquiry
+        </Link>
       </div>
     </div>
   );
 }
-
-export default Terms;
