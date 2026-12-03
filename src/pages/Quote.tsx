@@ -1,41 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Phone, Mail, Send } from 'lucide-react';
 import {
-  buildWhatsAppBookingUrl,
-  calculateBookingBreakdown,
-  CATERING_TIERS,
-  EVENT_OPTIONS,
-  EXTRAS_OPTIONS,
+  buildWhatsAppBookingMessage,
+  calculateQuoteTotals,
+  CATERING_OPTIONS,
+  DECOR_OPTIONS,
+  EVENT_PACKAGES,
+  EXTRA_ITEMS,
+  SOUND_OPTIONS,
   VENUE_DETAILS,
 } from '../lib/bookingContract';
-
-const DECOR_THEMES = [
-  'Standard Venue Setup',
-  'Classic Elegant / Wedding Styling',
-  'Corporate / Conference Layout',
-  'Poolside & Braai Setup',
-  'Custom / Client Decor',
-];
-
-const SOUND_PACKAGES = [
-  'Standard Venue Audio',
-  'Conference AV & Microphones',
-  'Poolside / Party Sound Setup',
-  'No Sound Required',
-];
 
 export function Quote() {
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientPhone, setClientPhone] = useState('');
-  const [eventType, setEventType] = useState(EVENT_OPTIONS[0].label);
+  const [eventPackageLabel, setEventPackageLabel] = useState(EVENT_PACKAGES[0].label);
   const [eventDate, setEventDate] = useState('');
-  const [guestCount, setGuestCount] = useState<number>(20);
-  const [cateringTier, setCateringTier] = useState(CATERING_TIERS[0].label);
+  const [guestCount, setGuestCount] = useState<number>(30);
+  const [cateringTitle, setCateringTitle] = useState(CATERING_OPTIONS[0].title);
   const [cateringNotes, setCateringNotes] = useState('');
-  const [decorTheme, setDecorTheme] = useState(DECOR_THEMES[0]);
-  const [selectedExtras, setSelectedExtras] = useState<string[]>([]);
-  const [soundPackage, setSoundPackage] = useState(SOUND_PACKAGES[0]);
+  const [decorLabel, setDecorLabel] = useState(DECOR_OPTIONS[0].label);
+  const [soundLabel, setSoundLabel] = useState(SOUND_OPTIONS[0].label);
+  const [extrasQuantities, setExtrasQuantities] = useState<Record<string, number>>({});
   const [specialRequests, setSpecialRequests] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
 
@@ -44,21 +32,27 @@ export function Quote() {
   const [bookingRef, setBookingRef] = useState('');
   const [whatsappUrl, setWhatsappUrl] = useState('');
 
-  const breakdown = useMemo(
-    () =>
-      calculateBookingBreakdown({
-        eventType,
-        guestCount,
-        cateringTier,
-        selectedExtras,
-      }),
-    [eventType, guestCount, cateringTier, selectedExtras]
+  const selectedPackageObj = useMemo(
+    () => EVENT_PACKAGES.find((p) => p.label === eventPackageLabel) || EVENT_PACKAGES[0],
+    [eventPackageLabel]
   );
 
-  const toggleExtra = (label: string) => {
-    setSelectedExtras((prev) =>
-      prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label]
-    );
+  const totals = useMemo(
+    () =>
+      calculateQuoteTotals({
+        eventPackageLabel,
+        guestCount,
+        cateringTitle,
+        decorLabel,
+        soundLabel,
+        extrasQuantities,
+      }),
+    [eventPackageLabel, guestCount, cateringTitle, decorLabel, soundLabel, extrasQuantities]
+  );
+
+  const handleExtraQtyChange = (id: string, value: string) => {
+    const num = Math.max(0, Math.floor(Number(value) || 0));
+    setExtrasQuantities((prev) => ({ ...prev, [id]: num }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -69,12 +63,11 @@ export function Quote() {
       !clientName.trim() ||
       !clientEmail.trim() ||
       !clientPhone.trim() ||
-      !eventType.trim() ||
       !eventDate.trim() ||
       !guestCount ||
       !specialRequests.trim()
     ) {
-      setErrorMsg('Please fill in all required booking and enquiry fields.');
+      setErrorMsg('Please complete all required fields marked with *.');
       return;
     }
 
@@ -91,50 +84,52 @@ export function Quote() {
     setSubmitting(true);
 
     try {
-      const response = await fetch('/api/submit-booking', {
+      const res = await fetch('/api/submit-booking', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientName: clientName.trim(),
           clientEmail: clientEmail.trim(),
           clientPhone: clientPhone.trim(),
-          eventType,
+          eventType: eventPackageLabel,
           eventDate,
           guestCount: Number(guestCount),
-          cateringTier,
+          cateringTier: cateringTitle,
           cateringNotes: cateringNotes.trim(),
-          decorTheme,
-          selectedExtras,
-          soundPackage,
+          decorTheme: decorLabel,
+          soundPackage: soundLabel,
+          extrasQuantities,
           specialRequests: specialRequests.trim(),
-          estimatedTotal: breakdown.estimatedTotal,
-          depositDueNow: breakdown.depositDueNow,
-          balanceDue: breakdown.balanceDue,
+          estimatedTotal: totals.estimatedTotal,
+          depositDueNow: totals.depositDueNow,
+          balanceDue: totals.balanceDue,
         }),
       });
 
-      const data = await response.json();
-      if (!response.ok) {
+      const data = await res.json();
+      if (!res.ok) {
         throw new Error(data.error || 'Could not submit booking.');
       }
 
-      const generatedRef = data.bookingReference || `NJZ-${Date.now().toString().slice(-6)}`;
-      const waLink = buildWhatsAppBookingUrl({
-        bookingReference: generatedRef,
+      const refCode = data.bookingReference || `NJZ-${Date.now().toString().slice(-6)}`;
+      const waLink = buildWhatsAppBookingMessage({
+        bookingReference: refCode,
         clientName: clientName.trim(),
         clientEmail: clientEmail.trim(),
         clientPhone: clientPhone.trim(),
-        eventType,
+        eventPackageLabel,
         eventDate,
         guestCount: Number(guestCount),
-        cateringTier,
+        cateringTitle,
         cateringNotes: cateringNotes.trim(),
-        selectedExtras,
+        decorLabel,
+        soundLabel,
+        extrasQuantities,
         specialRequests: specialRequests.trim(),
-        estimatedTotal: breakdown.estimatedTotal,
+        estimatedTotal: totals.estimatedTotal,
       });
 
-      setBookingRef(generatedRef);
+      setBookingRef(refCode);
       setWhatsappUrl(waLink);
       window.open(waLink, '_blank', 'noopener,noreferrer');
     } catch (err: any) {
@@ -145,299 +140,428 @@ export function Quote() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl px-6 py-12 text-neutral-900">
-      <div className="border-b border-neutral-200 pb-6">
-        <p className="text-xs font-semibold uppercase tracking-widest text-neutral-500">
-          {VENUE_DETAILS.companyName}
-        </p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-          Event Quote, Catering &amp; Booking
-        </h1>
-        <p className="mt-2 text-sm text-neutral-600">
-          {VENUE_DETAILS.address} • Phone / WhatsApp: {VENUE_DETAILS.phoneDisplay} • Max{' '}
-          {VENUE_DETAILS.maxGuests} guests
-        </p>
-      </div>
-
-      {errorMsg && (
-        <div className="mt-6 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800">
-          {errorMsg}
-        </div>
-      )}
-
-      {bookingRef && (
-        <div className="mt-6 rounded-xl border border-emerald-300 bg-emerald-50 p-5 text-sm text-emerald-950">
-          <p className="font-semibold">Booking Saved — Reference: {bookingRef}</p>
-          <p className="mt-1">
-            Estimated Total: <strong>R{breakdown.estimatedTotal.toLocaleString()}</strong> • 50%
-            Deposit: <strong>R{breakdown.depositDueNow.toLocaleString()}</strong> • Remaining 50%
-            Balance: <strong>R{breakdown.balanceDue.toLocaleString()}</strong>
+    <div className="min-h-screen bg-[#faf6f0] px-4 py-10 text-[#2b2620]">
+      <div className="mx-auto max-w-2xl space-y-6">
+        {/* Header */}
+        <div className="text-center">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9a6b26]">
+            RESERVATIONS &amp; GENERAL ENQUIRIES
           </p>
-          {whatsappUrl && (
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-3 inline-block rounded-lg bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800"
-            >
-              Open WhatsApp with Full Summary &amp; Banking Details
-            </a>
-          )}
+          <h1 className="mt-2 font-serif text-4xl font-normal tracking-tight text-[#1f1b16]">
+            Book Your Event or Request a Custom Quote
+          </h1>
+          <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-[#6c6257]">
+            Complete all event and contact fields below to receive an instant estimate, log your
+            booking into our system, and connect directly with our coordinator on WhatsApp.
+          </p>
         </div>
-      )}
 
-      <form onSubmit={handleSubmit} className="mt-8 space-y-6">
-        {/* Client & Event Details */}
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-          <div>
-            <label className="block text-sm font-medium">Full Name *</label>
-            <input
-              type="text"
-              required
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              placeholder="Your full name"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            />
+        {/* Contact Info Card */}
+        <div className="rounded-xl border border-[#e7dfd3] bg-white p-5 shadow-xs">
+          <div className="flex items-center gap-3 text-sm text-[#2b2620]">
+            <Phone className="h-4 w-4 text-[#9a6b26]" />
+            <span>Calls &amp; WhatsApp: {VENUE_DETAILS.phoneDisplay}</span>
           </div>
-
-          <div>
-            <label className="block text-sm font-medium">Phone / WhatsApp *</label>
-            <input
-              type="tel"
-              required
-              value={clientPhone}
-              onChange={(e) => setClientPhone(e.target.value)}
-              placeholder="069 909 0089"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium">Email Address *</label>
-            <input
-              type="email"
-              required
-              value={clientEmail}
-              onChange={(e) => setClientEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium">Preferred Event Date *</label>
-            <input
-              type="date"
-              required
-              value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium">Package / Visit Type *</label>
-            <select
-              required
-              value={eventType}
-              onChange={(e) => setEventType(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            >
-              {EVENT_OPTIONS.map((opt) => (
-                <option key={opt.label} value={opt.label}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium">
-              Number of Guests (Max {VENUE_DETAILS.maxGuests}) *
-            </label>
-            <input
-              type="number"
-              required
-              min={1}
-              max={VENUE_DETAILS.maxGuests}
-              value={guestCount}
-              onChange={(e) => setGuestCount(Number(e.target.value))}
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium">Catering Menu Tier</label>
-            <select
-              value={cateringTier}
-              onChange={(e) => setCateringTier(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            >
-              {CATERING_TIERS.map((tier) => (
-                <option key={tier.label} value={tier.label}>
-                  {tier.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium">Decor Theme</label>
-            <select
-              value={decorTheme}
-              onChange={(e) => setDecorTheme(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            >
-              {DECOR_THEMES.map((theme) => (
-                <option key={theme} value={theme}>
-                  {theme}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-sm font-medium">Sound &amp; AV Setup</label>
-            <select
-              value={soundPackage}
-              onChange={(e) => setSoundPackage(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-            >
-              {SOUND_PACKAGES.map((pkg) => (
-                <option key={pkg} value={pkg}>
-                  {pkg}
-                </option>
-              ))}
-            </select>
+          <div className="mt-3 flex items-center gap-3 text-sm text-[#2b2620]">
+            <Mail className="h-4 w-4 text-[#9a6b26]" />
+            <span>Email: {VENUE_DETAILS.email}</span>
           </div>
         </div>
 
-        {/* Catering & Halaal Notes */}
-        <div>
-          <label className="block text-sm font-medium">
-            Catering, Halaal / Pork-Separation or Self-Catering Notes
-          </label>
-          <input
-            type="text"
-            value={cateringNotes}
-            onChange={(e) => setCateringNotes(e.target.value)}
-            placeholder="e.g., Halaal / pork-free preparation required, or self-catering on event date"
-            className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-          />
-        </div>
+        {errorMsg && (
+          <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+            {errorMsg}
+          </div>
+        )}
 
-        {/* Optional Extras */}
-        <div>
-          <span className="block text-sm font-medium">Optional Extras &amp; Equipment</span>
-          <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {EXTRAS_OPTIONS.map((extra) => (
-              <label
-                key={extra.label}
-                className="flex items-center gap-2.5 rounded-lg border border-neutral-200 p-3 text-sm"
+        {bookingRef && (
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-5 text-sm text-emerald-950">
+            <p className="font-semibold">Booking Saved — Reference: {bookingRef}</p>
+            <p className="mt-1">
+              Estimated Total: <strong>R{totals.estimatedTotal.toLocaleString()}</strong> • 50%
+              Deposit: <strong>R{totals.depositDueNow.toLocaleString()}</strong> • Remaining 50%
+              Balance: <strong>R{totals.balanceDue.toLocaleString()}</strong>
+            </p>
+            {whatsappUrl && (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-block rounded-lg bg-[#1c1917] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white"
               >
+                Open WhatsApp Message
+              </a>
+            )}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {/* 1. Your Contact Details */}
+          <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+            <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
+              1. Your Contact Details <span className="text-red-600">*</span>
+            </h2>
+
+            <div className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  FULL NAME / COMPANY NAME <span className="text-red-600">*</span>
+                </label>
                 <input
-                  type="checkbox"
-                  checked={selectedExtras.includes(extra.label)}
-                  onChange={() => toggleExtra(extra.label)}
+                  type="text"
+                  required
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  placeholder="e.g., Thabo Mokoena"
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] placeholder-[#a89e92] focus:border-[#9a6b26] focus:outline-none"
                 />
-                <span>{extra.label}</span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  EMAIL ADDRESS <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={clientEmail}
+                  onChange={(e) => setClientEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] placeholder-[#a89e92] focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  PHONE / WHATSAPP NUMBER <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={clientPhone}
+                  onChange={(e) => setClientPhone(e.target.value)}
+                  placeholder="e.g., 073 123 4567"
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] placeholder-[#a89e92] focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* 2. Event / Conference Package & Date */}
+          <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+            <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
+              2. Event / Conference Package &amp; Date <span className="text-red-600">*</span>
+            </h2>
+
+            <div className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  SELECT EVENT OR CONFERENCE PACKAGE <span className="text-red-600">*</span>
+                </label>
+                <select
+                  required
+                  value={eventPackageLabel}
+                  onChange={(e) => setEventPackageLabel(e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
+                >
+                  {EVENT_PACKAGES.map((pkg) => (
+                    <option key={pkg.id} value={pkg.label}>
+                      {pkg.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-xs text-[#6c6257]">{selectedPackageObj.description}</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  PREFERRED EVENT DATE <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={eventDate}
+                  onChange={(e) => setEventDate(e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  ESTIMATED GUEST COUNT (MAX {VENUE_DETAILS.maxGuests} PAX){' '}
+                  <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={VENUE_DETAILS.maxGuests}
+                  value={guestCount}
+                  onChange={(e) => setGuestCount(Number(e.target.value))}
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* 3. Catering Menu Selection */}
+          <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+            <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
+              3. Catering Menu Selection
+            </h2>
+            <p className="mt-3 text-xs leading-relaxed text-[#6c6257]">
+              Note: Minimum 20–30 guests recommended for Tier 1 &amp; Tier 2. Pork dishes are
+              prepared and served in separate trays and utensils for Halaal-conscious guests.
+            </p>
+
+            <div className="mt-4 space-y-3">
+              {CATERING_OPTIONS.map((option) => {
+                const isSelected = cateringTitle === option.title;
+                return (
+                  <label
+                    key={option.id}
+                    className={`flex cursor-pointer items-start gap-3 rounded-lg border p-4 transition ${
+                      isSelected
+                        ? 'border-[#2b2620] bg-[#fcfaf6]'
+                        : 'border-[#e7dfd3] bg-white hover:border-[#cbbd9f]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="cateringOption"
+                      checked={isSelected}
+                      onChange={() => setCateringTitle(option.title)}
+                      className="mt-1 accent-[#2563eb]"
+                    />
+                    <div className="text-sm">
+                      <div className="font-semibold text-[#1f1b16]">{option.title}</div>
+                      <p className="mt-1 text-xs leading-relaxed text-[#6c6257]">
+                        {option.description}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                CATERING / HALAAL &amp; DIETARY NOTES
               </label>
-            ))}
-          </div>
-        </div>
-
-        {/* Enquiry & Special Requests */}
-        <div>
-          <label className="block text-sm font-medium">Enquiry &amp; Special Requests *</label>
-          <textarea
-            required
-            rows={4}
-            value={specialRequests}
-            onChange={(e) => setSpecialRequests(e.target.value)}
-            placeholder="Share event details, start/end times, or any questions..."
-            className="mt-1 w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm"
-          />
-        </div>
-
-        {/* Live Pricing, 50/50 Split, Banking & Contract Terms */}
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-5 text-sm">
-          <h2 className="font-semibold text-neutral-900">
-            Estimated Quote, 50/50 Payment &amp; Contract Summary
-          </h2>
-
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-lg border border-neutral-200 bg-white p-3">
-              <span className="text-xs text-neutral-500">Estimated Total (Cleaning incl.)</span>
-              <p className="mt-0.5 text-lg font-semibold text-neutral-900">
-                R{breakdown.estimatedTotal.toLocaleString()}
-              </p>
+              <input
+                type="text"
+                value={cateringNotes}
+                onChange={(e) => setCateringNotes(e.target.value)}
+                placeholder="e.g., Separate Halaal trays needed or self-catering on event date"
+                className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] placeholder-[#a89e92] focus:border-[#9a6b26] focus:outline-none"
+              />
             </div>
-            <div className="rounded-lg border border-neutral-200 bg-white p-3">
-              <span className="text-xs text-neutral-500">50% Non-Refundable Deposit</span>
-              <p className="mt-0.5 text-lg font-semibold text-neutral-900">
-                R{breakdown.depositDueNow.toLocaleString()}
-              </p>
+          </section>
+
+          {/* 4. Decor, Sound & Event Extras */}
+          <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+            <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
+              4. Decor, Sound &amp; Event Extras
+            </h2>
+
+            <div className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  DECOR THEME
+                </label>
+                <select
+                  value={decorLabel}
+                  onChange={(e) => setDecorLabel(e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
+                >
+                  {DECOR_OPTIONS.map((d) => (
+                    <option key={d.label} value={d.label}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  SOUND SYSTEM
+                </label>
+                <select
+                  value={soundLabel}
+                  onChange={(e) => setSoundLabel(e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
+                >
+                  {SOUND_OPTIONS.map((s) => (
+                    <option key={s.label} value={s.label}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="pt-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  FURNITURE, JUMPING CASTLE &amp; SECURITY ADD-ONS
+                </label>
+
+                <div className="mt-3 space-y-2.5">
+                  {EXTRA_ITEMS.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-4 rounded-lg border border-[#e7dfd3] px-4 py-3"
+                    >
+                      <div>
+                        <div className="text-sm font-medium text-[#1f1b16]">{item.name}</div>
+                        <div className="text-xs text-[#6c6257]">R {item.price.toLocaleString()} each</div>
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        value={extrasQuantities[item.id] ?? 0}
+                        onChange={(e) => handleExtraQtyChange(item.id, e.target.value)}
+                        className="w-24 rounded-md border border-[#dcd2c3] px-3 py-1.5 text-center text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div className="rounded-lg border border-neutral-200 bg-white p-3">
-              <span className="text-xs text-neutral-500">50% Balance (On/Before Event Date)</span>
-              <p className="mt-0.5 text-lg font-semibold text-neutral-900">
-                R{breakdown.balanceDue.toLocaleString()}
-              </p>
+          </section>
+
+          {/* 5. Event Details & Enquiry Message */}
+          <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+            <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
+              5. Event Details &amp; Enquiry Message <span className="text-red-600">*</span>
+            </h2>
+
+            <div className="mt-4">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                TELL US ABOUT YOUR EVENT SCHEDULE, QUESTIONS, OR SETUP REQUIREMENTS{' '}
+                <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                required
+                rows={4}
+                value={specialRequests}
+                onChange={(e) => setSpecialRequests(e.target.value)}
+                placeholder="Required: Share start/end times, specific questions for our team, or setup preferences..."
+                className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white p-3.5 text-sm text-[#2b2620] placeholder-[#a89e92] focus:border-[#9a6b26] focus:outline-none"
+              />
             </div>
-          </div>
+          </section>
 
-          <div className="mt-4 space-y-1.5 text-xs text-neutral-700">
-            <p>
-              <strong>Damage Deposit &amp; Capacity:</strong> R{VENUE_DETAILS.damageDeposit}.00
-              refundable damage deposit; cleaning fee included; maximum{' '}
-              <strong>{VENUE_DETAILS.maxGuests} guests</strong>[cite: 8].
-            </p>
-            <p>
-              <strong>EFT Banking Details:</strong> {VENUE_DETAILS.bank.bankName} (
-              {VENUE_DETAILS.bank.accountType}) • Holder:{' '}
-              <strong>{VENUE_DETAILS.bank.accountHolder}</strong> • Acc:{' '}
-              <strong>{VENUE_DETAILS.bank.accountNumber}</strong> • Branch:{' '}
-              <strong>{VENUE_DETAILS.bank.branchCode}</strong> (Ref: Name &amp; Surname)[cite: 8].
-            </p>
-            <p>
-              <strong>Cancellation Policy:</strong> &gt;7 days prior forfeits deposit; &lt;7 days
-              prior incurs 30% of total rental fee; venue cancellation refunds payments made[cite: 8, 9].
-            </p>
-            <p>
-              <strong>Venue Rules &amp; Law:</strong> Canned/plastic beverages only (no glass unless
-              agreed); noise, decor &amp; catering rules apply; governed by South African law in
-              Gauteng[cite: 9].
-            </p>
-          </div>
-        </div>
+          {/* Live Quote Breakdown + Contract & EFT Terms */}
+          <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+            <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
+              Live Quote Breakdown
+            </h2>
 
-        {/* Terms Checkbox */}
-        <label className="flex items-start gap-2.5 text-sm text-neutral-700">
-          <input
-            type="checkbox"
-            required
-            checked={acceptedTerms}
-            onChange={(e) => setAcceptedTerms(e.target.checked)}
-            className="mt-1"
-          />
-          <span>
-            I agree to the{' '}
-            <Link to="/terms" className="font-medium underline text-neutral-900">
-              Venue Booking Contract, 50/50 Payment &amp; Cancellation Terms
-            </Link>
-            , including canned/plastic beverage rules and max {VENUE_DETAILS.maxGuests} guests[cite: 8, 9]. *
-          </span>
-        </label>
+            <div className="mt-4 space-y-2.5 text-sm text-[#2b2620]">
+              <div className="flex justify-between">
+                <span className="text-[#6c6257]">{selectedPackageObj.shortName}</span>
+                <span className="font-medium">R {totals.venueCost.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6c6257]">Catering ({guestCount} guests)</span>
+                <span className="font-medium">R {totals.cateringCost.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6c6257]">Decor ({decorLabel})</span>
+                <span className="font-medium">R {totals.decorCost.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6c6257]">Sound ({soundLabel})</span>
+                <span className="font-medium">R {totals.soundCost.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6c6257]">Extras &amp; Furniture</span>
+                <span className="font-medium">R {totals.extrasCost.toLocaleString()}</span>
+              </div>
+            </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-neutral-900 px-6 py-3 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-        >
-          {submitting ? 'Submitting Booking...' : 'Submit Booking & Open WhatsApp'}
-        </button>
-      </form>
+            <div className="mt-4 flex items-baseline justify-between border-t border-[#e7dfd3] pt-4">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                ESTIMATED TOTAL
+              </span>
+              <span className="font-serif text-3xl font-semibold text-[#9a6b26]">
+                R {totals.estimatedTotal.toLocaleString()}
+              </span>
+            </div>
+
+            {/* 50/50 Payment Split, Banking & Contract Summary */}
+            <div className="mt-5 rounded-lg border border-[#e7dfd3] bg-[#faf6f0] p-4 text-xs leading-relaxed text-[#4a4238]">
+              <div className="flex justify-between py-0.5">
+                <span>50% Non-Refundable Deposit Due Now:</span>
+                <strong>R {totals.depositDueNow.toLocaleString()}</strong>
+              </div>
+              <div className="flex justify-between py-0.5">
+                <span>50% Balance (Due on or before event date):</span>
+                <strong>R {totals.balanceDue.toLocaleString()}</strong>
+              </div>
+              <div className="flex justify-between py-0.5">
+                <span>Refundable Damage Deposit (Cleaning included; max {VENUE_DETAILS.maxGuests} pax):</span>
+                <strong>R {VENUE_DETAILS.damageDeposit}.00</strong>
+              </div>
+
+              <div className="mt-3 border-t border-[#e7dfd3] pt-2.5">
+                <p className="font-semibold text-[#1f1b16]">EFT Banking Details</p>
+                <p>
+                  {VENUE_DETAILS.bank.bankName} ({VENUE_DETAILS.bank.accountType}) • Holder:{' '}
+                  <strong>{VENUE_DETAILS.bank.accountHolder}</strong> • Acc:{' '}
+                  <strong>{VENUE_DETAILS.bank.accountNumber}</strong> • Branch:{' '}
+                  <strong>{VENUE_DETAILS.bank.branchCode}</strong>
+                </p>
+              </div>
+
+              <div className="mt-2.5 border-t border-[#e7dfd3] pt-2.5">
+                <p className="font-semibold text-[#1f1b16]">Key Contract &amp; Venue Terms</p>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  <li>
+                    Cancellation &gt;7 days prior forfeits deposit; &lt;7 days prior incurs 30% of
+                    total rental fee; venue cancellation refunds payments made.
+                  </li>
+                  <li>
+                    Only canned or plastic beverages permitted (glass bottles prohibited unless
+                    agreed); noise, decor &amp; catering rules apply.
+                  </li>
+                  <li>Governed by the laws of South Africa in the province of Gauteng.</li>
+                </ul>
+              </div>
+            </div>
+
+            <label className="mt-4 flex items-start gap-2.5 text-xs leading-relaxed text-[#4a4238]">
+              <input
+                type="checkbox"
+                required
+                checked={acceptedTerms}
+                onChange={(e) => setAcceptedTerms(e.target.checked)}
+                className="mt-0.5 accent-[#1c1917]"
+              />
+              <span>
+                I accept the{' '}
+                <Link to="/terms" className="font-semibold underline text-[#1f1b16]">
+                  Venue Booking Contract, 50/50 Payment &amp; Cancellation Terms
+                </Link>
+                , banking instructions, and venue rules. <span className="text-red-600">*</span>
+              </span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-md bg-[#1c1917] px-5 py-3.5 text-xs font-semibold uppercase tracking-widest text-white transition hover:bg-[#2f2a27] disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {submitting ? 'Submitting Booking...' : 'SUBMIT BOOKING & SEND TO WHATSAPP'}
+            </button>
+
+            <p className="mt-3 text-center text-xs leading-relaxed text-[#6c6257]">
+              Submitting saves your quote in our database, emails our events desk, and opens
+              WhatsApp ({VENUE_DETAILS.phoneDisplay}) for instant confirmation.
+            </p>
+          </section>
+        </form>
+      </div>
     </div>
   );
 }
