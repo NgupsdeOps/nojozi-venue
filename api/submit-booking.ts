@@ -2,6 +2,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 import mysql from 'mysql2/promise';
 import nodemailer from 'nodemailer';
+import { generateInvoicePdf } from './generateInvoicePdf';
 
 interface VercelRequest {
   method?: string;
@@ -28,6 +29,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  
+
+  const body = req.body || {};
   const {
     clientName,
     clientEmail,
@@ -41,8 +45,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     soundPackage,
     extrasQuantities,
     specialRequests,
-    estimatedTotal,
-  } = req.body || {};
+  } = body;
+
+  const estimatedTotal = Number(body.estimatedTotal ?? body.totalAmount ?? 0);
+  const depositDueNow = Number(body.depositDueNow ?? Math.round(estimatedTotal * 0.5));
+  const balanceDue = Number(body.balanceDue ?? estimatedTotal - depositDueNow);
 
   if (
     !clientName ||
@@ -92,7 +99,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         estimated_total,
         payment_status,
         paystack_reference
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         bookingReference,
         String(clientName).trim(),
@@ -112,6 +119,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         null,
       ]
     );
+
+
+
+const pdfBuffer = await generateInvoicePdf({
+  bookingReference,
+  issueDate: new Date().toLocaleDateString('en-ZA'),
+  clientName: String(body.clientName || ''),
+  clientEmail: String(body.clientEmail || ''),
+  clientPhone: String(body.clientPhone || ''),
+  eventPackageLabel: String(body.eventPackageLabel || body.eventType || ''),
+  eventDate: String(body.eventDate || ''),
+  guestCount: Number(body.guestCount || 1),
+  cateringTitle: String(body.cateringTitle || body.cateringOption || 'None'),
+  decorLabel: String(body.decorLabel || body.decorOption || 'None'),
+  soundLabel: String(body.soundLabel || body.soundOption || 'None'),
+  extrasSummary: Array.isArray(body.extrasSummary) ? body.extrasSummary : [],
+  venueCost: Number(body.venueCost || 0),
+  cateringCost: Number(body.cateringCost || 0),
+  decorCost: Number(body.decorCost || 0),
+  soundCost: Number(body.soundCost || 0),
+  extrasCost: Number(body.extrasCost || 0),
+  estimatedTotal,
+  depositDueNow,
+  damageDeposit: 300,
+  totalUpfrontDue: depositDueNow + 300,
+  balanceDue,
+});
 
     const transporter = nodemailer.createTransport({
       service: 'gmail',
@@ -166,3 +200,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 }
+
