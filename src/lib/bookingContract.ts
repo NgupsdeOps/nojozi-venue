@@ -68,9 +68,9 @@ export const EVENT_PACKAGES: EventPackageOption[] = [
   },
   {
     id: 'private-function',
-    label: 'Private Function — R100/pp',
+    label: 'Private Function(inculding catering) — R150/pp',
     shortName: 'Private Function',
-    price: 100,
+    price: 150,
     unit: 'per_person',
     description: 'Per-guest venue rate for milestone celebrations, functions & gatherings',
   },
@@ -84,9 +84,9 @@ export const EVENT_PACKAGES: EventPackageOption[] = [
   },
   {
     id: 'day-visit',
-    label: 'Day Visit (Chill, Braai & Swim) — R70/pp',
+    label: 'Day Visit (Chill, Braai & Swim) — R75/pp',
     shortName: 'Day Visit (Chill, Braai & Swim)',
-    price: 70,
+    price: 75,
     unit: 'per_person',
     description: 'Day-visit entry per guest to chill, braai, and swim with friends (subject to availability)',
   },
