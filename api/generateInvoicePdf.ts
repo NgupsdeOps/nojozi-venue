@@ -191,6 +191,7 @@ export async function generateInvoicePdf(data: InvoicePayload): Promise<Uint8Arr
   });
 
   const summaryRows = [
+    { label: 'TOTAL AMOUNT (Estimated Event Total):', value: fmtZAR(data.estimatedTotal), bold: true },
     { label: 'Estimated Event Subtotal:', value: fmtZAR(data.estimatedTotal), bold: true },
     { label: '50% Non-Refundable Deposit (Required to Secure Date):', value: fmtZAR(data.depositDueNow), bold: false },
     { label: 'Refundable Damage Deposit (Returned Post-Event):', value: fmtZAR(data.damageDeposit), bold: false },

@@ -11,6 +11,7 @@ import {
   SOUND_OPTIONS,
   VENUE_DETAILS,
 } from '../lib/bookingContract';
+import { downloadInvoicePdf } from '../lib/invoicePdfClient';
 
 export function Quote() {
   const [clientName, setClientName] = useState('');
@@ -588,6 +589,39 @@ export function Quote() {
               Submitting saves your quote in our database, emails our events desk, and opens
               WhatsApp ({VENUE_DETAILS.phoneDisplay}) for instant confirmation.
             </p>
+
+<button
+  type="button"
+  onClick={() =>
+    downloadInvoicePdf({
+      bookingReference: bookingRef || 'NJZ-DRAFT',
+      issueDate: new Date().toLocaleDateString('en-ZA'),
+      clientName: clientName.trim(),
+      clientEmail: clientEmail.trim(),
+      clientPhone: clientPhone.trim(),
+      eventPackageLabel,
+      eventDate,
+      guestCount: Number(guestCount),
+      cateringTitle,
+      decorLabel,
+      soundLabel,
+      venueCost: totals.venueCost,
+      cateringCost: totals.cateringCost,
+      decorCost: totals.decorCost,
+      soundCost: totals.soundCost,
+      extrasCost: totals.extrasCost,
+      estimatedTotal: totals.estimatedTotal,
+      depositDueNow: totals.depositDueNow,
+      damageDeposit: totals.damageDeposit,
+      totalUpfrontDue: totals.totalUpfrontWithDamageDeposit,
+      balanceDue: totals.balanceDue,
+    })
+  }
+  className="mt-3 inline-flex items-center justify-center rounded-md border border-[#9a6b26] bg-white px-4 py-2.5 text-sm font-semibold text-[#9a6b26] hover:bg-[#faf6f0]"
+>
+  Download Invoice PDF
+</button>
+
           </section>
         </form>
       </div>
