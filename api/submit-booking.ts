@@ -178,6 +178,20 @@ const pdfBuffer = await generateInvoicePdf({
 
     await transporter.sendMail({
       from: `"Nojozi Venue Bookings" <${process.env.SMTP_EMAIL}>`,
+      to: [clientEmail, 'nojozirestaurant@gmail.com', 'madixstudio@gmail.com'].filter(Boolean),
+      subject: `Invoice & Booking Confirmation (${bookingReference}) – Nojozi Venue`,
+      html: emailHtml,
+      attachments: [
+        {
+          filename: `Nojozi-Invoice-${bookingReference}.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+
+    await transporter.sendMail({
+      from: `"Nojozi Venue Bookings" <${process.env.SMTP_EMAIL}>`,
       to: 'nojozirestaurant@gmail.com, madixstudio@gmail.com',
       replyTo: String(clientEmail),
       subject: `[${bookingReference}] ${eventType} — ${clientName} (${eventDate})`,
