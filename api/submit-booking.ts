@@ -2,7 +2,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 import mysql from 'mysql2/promise';
 import nodemailer from 'nodemailer';
-import { generateInvoicePdf } from './generateInvoicePdf';
+import { generateInvoicePdf } from './generateInvoicePdf.js';
 
 interface VercelRequest {
   method?: string;
