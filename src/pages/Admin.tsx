@@ -128,10 +128,12 @@ export default function Admin() {
     }
   };
 
-  const handleStatusUpdate = async (
+const handleStatusUpdate = async (
     id: number,
     updates: { status?: string; paymentStatus?: string }
   ) => {
+    setError('');
+    setSuccessMsg('');
     try {
       const res = await fetch('/api/admin-bookings', {
         method: 'PATCH',
@@ -141,10 +143,27 @@ export default function Admin() {
         },
         body: JSON.stringify({ id, ...updates }),
       });
-      if (!res.ok) throw new Error('Update failed');
-      await fetchBookings(adminKey);
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.details || data.error || `Update failed (${res.status})`);
+      }
+
+      setBookings((prev) =>
+        prev.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                ...(updates.status ? { status: updates.status } : {}),
+                ...(updates.paymentStatus ? { payment_status: updates.paymentStatus } : {}),
+              }
+            : row
+        )
+      );
+      setSuccessMsg('Booking updated.');
     } catch (err: any) {
       setError(err.message || 'Could not update booking.');
+      await fetchBookings(adminKey);
     }
   };
 

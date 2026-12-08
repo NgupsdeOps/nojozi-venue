@@ -117,28 +117,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     // 3. PATCH: Update booking status or payment status
-    if (req.method === 'PATCH') {
+  if (req.method === 'PATCH') {
       const body = req.body || {};
       const id = Number(body.id);
       if (!id) {
         return res.status(400).json({ error: 'Booking ID is required.' });
       }
 
-      if (body.status) {
-        await connection.execute(`UPDATE bookings SET status = ? WHERE id = ?`, [
-          String(body.status),
-          id,
-        ]);
+      const updates: string[] = [];
+      const params: any[] = [];
+
+      if (typeof body.status === 'string' && body.status.trim() !== '') {
+        updates.push('status = ?');
+        params.push(body.status.trim());
       }
 
-      if (body.paymentStatus) {
-        await connection.execute(`UPDATE bookings SET payment_status = ? WHERE id = ?`, [
-          String(body.paymentStatus),
-          id,
-        ]);
+      if (typeof body.paymentStatus === 'string' && body.paymentStatus.trim() !== '') {
+        updates.push('payment_status = ?');
+        params.push(body.paymentStatus.trim());
       }
 
-      return res.status(200).json({ success: true });
+      if (updates.length === 0) {
+        return res.status(400).json({ error: 'No fields to update.' });
+      }
+
+      params.push(id);
+      const [result]: any = await connection.execute(
+        `UPDATE bookings SET ${updates.join(', ')} WHERE id = ?`,
+        params
+      );
+
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ error: `Booking #${id} not found.` });
+      }
+
+      return res.status(200).json({ success: true, id });
     }
 
     return res.status(405).json({ error: 'Method not allowed' });
