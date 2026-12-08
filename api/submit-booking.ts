@@ -28,6 +28,41 @@ function parseBody(body: VercelRequest['body']): Record<string, any> {
   return body;
 }
 
+async function openTidbConnection(config: {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+}): Promise<mysql.Connection> {
+  const attempts: mysql.ConnectionOptions[] = [
+    {
+      ...config,
+      connectTimeout: 10000,
+      ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true },
+    },
+    {
+      ...config,
+      connectTimeout: 10000,
+      ssl: { rejectUnauthorized: false },
+    },
+    {
+      ...config,
+      connectTimeout: 10000,
+    },
+  ];
+
+  let lastError: any;
+  for (const options of attempts) {
+    try {
+      return await mysql.createConnection(options);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -73,19 +108,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!clientName || !eventDate) {
       return res.status(400).json({
-        error: 'Missing required booking fields (clientName and eventDate are required).',
+        error: 'Please enter your name and event date.',
       });
     }
 
     const host =
-      process.env.MYSQL_HOST || process.env.DB_HOST || process.env.TIDB_HOST;
+      process.env.MYSQL_HOST || process.env.DB_HOST || process.env.TIDB_HOST || '';
     const port = Number(
       process.env.MYSQL_PORT || process.env.DB_PORT || process.env.TIDB_PORT || 4000
     );
     const user =
-      process.env.MYSQL_USER || process.env.DB_USER || process.env.TIDB_USER;
+      process.env.MYSQL_USER || process.env.DB_USER || process.env.TIDB_USER || '';
     const password =
-      process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || process.env.TIDB_PASSWORD;
+      process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || process.env.TIDB_PASSWORD || '';
     const database =
       process.env.MYSQL_DATABASE ||
       process.env.DB_NAME ||
@@ -94,26 +129,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!host || !user || !password) {
       return res.status(500).json({
-        error: 'Database environment variables are not configured on the server.',
-        missing: {
-          host: !host,
-          user: !user,
-          password: !password,
-          database: !database,
-        },
+        error: 'Database credentials are missing in Vercel environment variables.',
       });
     }
 
-    connection = await mysql.createConnection({
+    connection = await openTidbConnection({
       host,
       port,
       user,
       password,
       database,
-      ssl: {
-        minVersion: 'TLSv1.2',
-        rejectUnauthorized: true,
-      },
     });
 
     const [columnRows] = await (connection as any).execute('SHOW COLUMNS FROM bookings');
@@ -151,8 +176,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (insertCols.length === 0) {
       return res.status(500).json({
-        error: 'No matching columns found in bookings table.',
-        columnsFound: Array.from(existingCols),
+        error: 'Bookings table has no matching columns.',
       });
     }
 
@@ -168,8 +192,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error: any) {
     console.error('submit-booking error:', error);
     return res.status(500).json({
-      error: 'Failed to submit booking.',
-      details: error?.sqlMessage || error?.message || 'Unknown server error',
+      error: error?.sqlMessage || error?.message || 'Failed to submit booking.',
       code: error?.code || null,
     });
   } finally {
