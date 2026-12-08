@@ -547,6 +547,41 @@ export function Quote() {
               </span>
             </div>
 
+            <div className="space-y-2 border-t border-[#e7dfd3] pt-4 text-sm">
+  <div className="flex justify-between text-[#4a4238]">
+    <span>Event &amp; Services Subtotal</span>
+    <span>R {totals.estimatedTotal.toLocaleString()}</span>
+  </div>
+  <div className="flex justify-between text-[#4a4238]">
+    <span>Refundable Damage Deposit (Included)</span>
+    <span>R {totals.damageDeposit.toLocaleString()}</span>
+  </div>
+
+  <div className="flex justify-between border-t border-[#dcd2c3] pt-2 text-base font-bold text-[#1a1a1a]">
+    <span>FULL TOTAL AMOUNT</span>
+    <span>R {(totals.estimatedTotal + totals.damageDeposit).toLocaleString()}</span>
+  </div>
+
+  <div className="mt-3 rounded-lg bg-[#faf6f0] p-3 text-xs space-y-1.5">
+    <div className="flex justify-between text-[#4a4238]">
+      <span>50% Booking Deposit (Non-Refundable)</span>
+      <span>R {totals.depositDueNow.toLocaleString()}</span>
+    </div>
+    <div className="flex justify-between text-[#4a4238]">
+      <span>Refundable Damage Deposit</span>
+      <span>R {totals.damageDeposit.toLocaleString()}</span>
+    </div>
+    <div className="flex justify-between border-t border-[#e7dfd3] pt-1.5 font-bold text-[#9a6b26]">
+      <span>Total Due Upfront to Secure Date</span>
+      <span>R {totals.totalUpfrontWithDamageDeposit.toLocaleString()}</span>
+    </div>
+    <div className="flex justify-between text-[#6b6054]">
+      <span>Balance Due on or Before Event Date</span>
+      <span>R {totals.balanceDue.toLocaleString()}</span>
+    </div>
+  </div>
+</div>
+
             <div className="mt-2 flex items-center justify-between text-xs text-[#4a4238]">
               <span>Refundable Damage Deposit (separate, returned post-event)</span>
               <span className="font-semibold">R {totals.damageDeposit.toLocaleString()}</span>

@@ -577,6 +577,7 @@ const handleStatusUpdate = async (
                   <th className="py-3 pr-3">Payment</th>
                   <th className="py-3 pr-3">Status</th>
                   <th className="py-3 text-right">Actions</th>
+                  
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#f3ede4]">
@@ -589,7 +590,9 @@ const handleStatusUpdate = async (
                 ) : (
                   displayedBookings.map((b) => {
                     const total = Number(b.estimated_total || 0);
-                    const deposit = Math.round(total * 0.5);
+                    const damageDeposit = 300;
+                    const serviceAmount = Math.max(0, total - damageDeposit);
+                    const deposit = Math.round(serviceAmount * 0.5);
                     const cleanPhone = (b.client_phone || '').replace(/\D/g, '');
                     const waPhone = cleanPhone.startsWith('0')
                       ? `27${cleanPhone.slice(1)}`
@@ -635,6 +638,7 @@ const handleStatusUpdate = async (
                             <option value="damage_refunded">Damage Deposit Refunded</option>
                           </select>
                         </td>
+
                         <td className="py-3 pr-3">
                           <select
                             value={b.status || 'pending'}

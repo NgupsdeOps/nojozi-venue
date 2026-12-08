@@ -2,7 +2,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 import mysql from 'mysql2/promise';
 import nodemailer from 'nodemailer';
-import { generateInvoicePdf } from './generateInvoicePdf.js';
+import generateInvoicePdf from './generateInvoicePdf.js';
 
 interface VercelRequest {
   method?: string;
@@ -13,6 +13,7 @@ interface VercelResponse {
   status: (code: number) => VercelResponse;
   json: (data: Record<string, any>) => void;
   setHeader: (name: string, value: string) => void;
+  send: (body: any) => VercelResponse;
   end: () => void;
 }
 
@@ -123,29 +124,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 
 const pdfBuffer = await generateInvoicePdf({
-  bookingReference,
-  issueDate: new Date().toLocaleDateString('en-ZA'),
-  clientName: String(body.clientName || ''),
-  clientEmail: String(body.clientEmail || ''),
-  clientPhone: String(body.clientPhone || ''),
-  eventPackageLabel: String(body.eventPackageLabel || body.eventType || ''),
-  eventDate: String(body.eventDate || ''),
-  guestCount: Number(body.guestCount || 1),
-  cateringTitle: String(body.cateringTitle || body.cateringOption || 'None'),
-  decorLabel: String(body.decorLabel || body.decorOption || 'None'),
-  soundLabel: String(body.soundLabel || body.soundOption || 'None'),
-  extrasSummary: Array.isArray(body.extrasSummary) ? body.extrasSummary : [],
-  venueCost: Number(body.venueCost || 0),
-  cateringCost: Number(body.cateringCost || 0),
-  decorCost: Number(body.decorCost || 0),
-  soundCost: Number(body.soundCost || 0),
-  extrasCost: Number(body.extrasCost || 0),
-  estimatedTotal,
-  depositDueNow,
-  damageDeposit: 300,
-  totalUpfrontDue: depositDueNow + 300,
-  balanceDue,
-});
+  body: {
+    bookingReference,
+    issueDate: new Date().toLocaleDateString('en-ZA'),
+    clientName: String(body.clientName || ''),
+    clientEmail: String(body.clientEmail || ''),
+    clientPhone: String(body.clientPhone || ''),
+    eventPackageLabel: String(body.eventPackageLabel || body.eventType || ''),
+    eventDate: String(body.eventDate || ''),
+    guestCount: Number(body.guestCount || 1),
+    cateringTitle: String(body.cateringTitle || body.cateringOption || 'None'),
+    decorLabel: String(body.decorLabel || body.decorOption || 'None'),
+    soundLabel: String(body.soundLabel || body.soundOption || 'None'),
+    extrasSummary: Array.isArray(body.extrasSummary) ? body.extrasSummary : [],
+    venueCost: Number(body.venueCost || 0),
+    cateringCost: Number(body.cateringCost || 0),
+    decorCost: Number(body.decorCost || 0),
+    soundCost: Number(body.soundCost || 0),
+    extrasCost: Number(body.extrasCost || 0),
+    estimatedTotal,
+    depositDueNow,
+    damageDeposit: 300,
+    totalUpfrontDue: depositDueNow + 300,
+    balanceDue,
+  },
+}, res);
 
     const transporter = nodemailer.createTransport({
       service: 'gmail',

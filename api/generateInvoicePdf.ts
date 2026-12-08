@@ -1,246 +1,207 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+declare const require: (id: string) => any;
+declare const jsPDF: any;
+const { jsPDF: jsPDFConstructor } = require('jspdf') as { jsPDF: any };
 
-export interface InvoicePayload {
-  bookingReference: string;
-  issueDate: string;
-  clientName: string;
-  clientEmail: string;
-  clientPhone: string;
-  eventPackageLabel: string;
-  eventDate: string;
-  guestCount: number;
-  cateringTitle: string;
-  decorLabel: string;
-  soundLabel: string;
-  extrasSummary: { name: string; qty: number; unitPrice: number; total: number }[];
-  venueCost: number;
-  cateringCost: number;
-  decorCost: number;
-  soundCost: number;
-  extrasCost: number;
-  estimatedTotal: number;
-  depositDueNow: number;
-  damageDeposit: number;
-  totalUpfrontDue: number;
-  balanceDue: number;
+declare const Buffer: {
+  from: (str: string, encoding: string) => { toString: (enc: string) => string };
+};
+
+interface VercelRequest {
+  method?: string;
+  body?: Record<string, any>;
 }
 
-const fmtZAR = (amount: number) =>
-  `R ${Number(amount || 0).toLocaleString('en-ZA', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+interface VercelResponse {
+  status: (code: number) => VercelResponse;
+  json: (data: Record<string, any>) => void;
+  setHeader: (name: string, value: string) => void;
+  send: (body: any) => void;
+  end: () => void;
+}
 
-export async function generateInvoicePdf(data: InvoicePayload): Promise<Uint8Array> {
-  const pdfDoc = await PDFDocument.create();
-  const page = pdfDoc.addPage([595.28, 841.89]); // A4
-  const { width, height } = page.getSize();
+const DAMAGE_DEPOSIT = 300;
 
-  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+export function createInvoicePdfBuffer(data: Record<string, any>): any {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
 
-  const gold = rgb(0.604, 0.42, 0.149); // #9A6B26
-  const dark = rgb(0.102, 0.102, 0.102); // #1A1A1A
-  const muted = rgb(0.36, 0.32, 0.28);
-  const lightBg = rgb(0.98, 0.965, 0.94);
-  const border = rgb(0.88, 0.84, 0.78);
+  const venueCost = Number(data.venueCost ?? data.venue_cost ?? 0);
+  const cateringCost = Number(data.cateringCost ?? data.catering_cost ?? 0);
+  const decorCost = Number(data.decorCost ?? data.decor_cost ?? 0);
+  const soundCost = Number(data.soundCost ?? data.sound_cost ?? 0);
+  const extrasCost = Number(data.extrasCost ?? data.extras_cost ?? 0);
+  const rawEstimated = Number(data.estimatedTotal ?? data.estimated_total ?? 0);
 
-  let y = height - 48;
+  const itemizedSubtotal = venueCost + cateringCost + decorCost + soundCost + extrasCost;
+
+  const fullTotalAmount =
+    itemizedSubtotal > 0
+      ? itemizedSubtotal + DAMAGE_DEPOSIT
+      : Math.max(DAMAGE_DEPOSIT, rawEstimated);
+
+  const eventPortion = Math.max(0, fullTotalAmount - DAMAGE_DEPOSIT);
+  const depositDueNow = Math.round(eventPortion * 0.5);
+  const totalUpfrontDue = depositDueNow + DAMAGE_DEPOSIT;
+  const balanceDue = eventPortion - depositDueNow;
+
+  const bookingReference = String(data.bookingReference ?? data.booking_reference ?? 'NJZ-INVOICE');
+  const issueDate = String(data.issueDate ?? new Date().toLocaleDateString('en-ZA'));
+  const clientName = String(data.clientName ?? data.client_name ?? 'Client');
+  const clientEmail = String(data.clientEmail ?? data.client_email ?? '');
+  const clientPhone = String(data.clientPhone ?? data.client_phone ?? '');
+  const eventPackageLabel = String(
+    data.eventPackageLabel ?? data.event_package ?? data.event_type ?? 'Event Booking'
+  );
+  const eventDate = String(data.eventDate ?? data.event_date ?? 'TBD');
+  const guestCount = Number(data.guestCount ?? data.guest_count ?? 1);
 
   // Header Banner
-  page.drawRectangle({ x: 40, y: y - 55, width: width - 80, height: 68, color: dark });
-  page.drawText('NOJOZI FOOD & SERVICES', {
-    x: 56,
-    y: y - 16,
-    size: 16,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText('18 Milner Drive, Kibler Park, Johannesburg South, 2091 | Tel/WhatsApp: 069 909 0089', {
-    x: 56,
-    y: y - 34,
-    size: 8.5,
-    font: fontRegular,
-    color: rgb(0.85, 0.82, 0.77),
-  });
-  page.drawText('nojozirestaurant@gmail.com | www.nojozivenue.com', {
-    x: 56,
-    y: y - 46,
-    size: 8.5,
-    font: fontRegular,
-    color: rgb(0.85, 0.82, 0.77),
-  });
+  doc.setFillColor(26, 26, 26);
+  doc.rect(0, 0, 210, 36, 'F');
 
-  page.drawText('PROFORMA INVOICE', {
-    x: width - 195,
-    y: y - 22,
-    size: 13,
-    font: fontBold,
-    color: gold,
-  });
-  page.drawText(`Ref: ${data.bookingReference}`, {
-    x: width - 195,
-    y: y - 38,
-    size: 9,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText(`Issued: ${data.issueDate}`, {
-    x: width - 195,
-    y: y - 50,
-    size: 8.5,
-    font: fontRegular,
-    color: rgb(0.85, 0.82, 0.77),
-  });
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.text('NOJOZI FOOD & SERVICES', 15, 16);
 
-  y -= 82;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(225, 200, 155);
+  doc.text('18 Milner Drive, Kibler Park, Johannesburg South, 2091', 15, 23);
+  doc.text('Tel / WhatsApp: 069 909 0089  |  Email: nojozirestaurant@gmail.com', 15, 29);
 
-  // Bill To & Event Details Box
-  page.drawRectangle({
-    x: 40,
-    y: y - 68,
-    width: width - 80,
-    height: 68,
-    color: lightBg,
-    borderColor: border,
-    borderWidth: 1,
-  });
+  // Invoice Details
+  doc.setTextColor(26, 26, 26);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text('BOOKING QUOTATION & INVOICE', 15, 48);
 
-  page.drawText('BILLED TO:', { x: 52, y: y - 16, size: 8.5, font: fontBold, color: gold });
-  page.drawText(data.clientName, { x: 52, y: y - 30, size: 10, font: fontBold, color: dark });
-  page.drawText(`${data.clientEmail} | ${data.clientPhone}`, {
-    x: 52,
-    y: y - 44,
-    size: 9,
-    font: fontRegular,
-    color: muted,
-  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.text(`Reference: ${bookingReference}`, 15, 55);
+  doc.text(`Issue Date: ${issueDate}`, 15, 61);
+  doc.text(`Event Date: ${eventDate}`, 125, 55);
+  doc.text(`Guests: ${guestCount}`, 125, 61);
 
-  page.drawText('EVENT DETAILS:', { x: 320, y: y - 16, size: 8.5, font: fontBold, color: gold });
-  page.drawText(`Event Date: ${data.eventDate}`, {
-    x: 320,
-    y: y - 30,
-    size: 9.5,
-    font: fontBold,
-    color: dark,
-  });
-  page.drawText(`Guests: ${data.guestCount} (Max capacity: 80)`, {
-    x: 320,
-    y: y - 44,
-    size: 9,
-    font: fontRegular,
-    color: muted,
-  });
+  doc.setDrawColor(220, 210, 195);
+  doc.line(15, 66, 195, 66);
 
-  y -= 92;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('BILL TO:', 15, 73);
 
-  // Table Header
-  page.drawRectangle({ x: 40, y: y - 22, width: width - 80, height: 22, color: dark });
-  page.drawText('DESCRIPTION', { x: 52, y: y - 15, size: 8.5, font: fontBold, color: rgb(1, 1, 1) });
-  page.drawText('AMOUNT (ZAR)', {
-    x: width - 135,
-    y: y - 15,
-    size: 8.5,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  y -= 24;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.text(`Client Name: ${clientName}`, 15, 79);
+  doc.text(`Phone: ${clientPhone || '-'}`, 15, 85);
+  doc.text(`Email: ${clientEmail || '-'}`, 15, 91);
 
   // Line Items
-  const lineItems: { label: string; amount: number }[] = [
-    { label: `Venue Package: ${data.eventPackageLabel} (${data.guestCount} guests)`, amount: data.venueCost },
-    { label: `Catering: ${data.cateringTitle}`, amount: data.cateringCost },
-    { label: `Decor Styling: ${data.decorLabel}`, amount: data.decorCost },
-    { label: `Sound & AV: ${data.soundLabel}`, amount: data.soundCost },
-    ...data.extrasSummary.map((ex) => ({
-      label: `Extra: ${ex.name} (x${ex.qty} @ ${fmtZAR(ex.unitPrice)})`,
-      amount: ex.total,
-    })),
-  ];
+  let y = 102;
+  doc.setFillColor(250, 246, 240);
+  doc.rect(15, y - 5, 180, 8, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('DESCRIPTION', 18, y);
+  doc.text('AMOUNT (ZAR)', 192, y, { align: 'right' });
+  y += 8;
 
-  for (const item of lineItems) {
-    y -= 22;
-    page.drawLine({
-      start: { x: 40, y: y - 6 },
-      end: { x: width - 40, y: y - 6 },
-      thickness: 0.5,
-      color: border,
-    });
-    const safeLabel = item.label.length > 68 ? `${item.label.slice(0, 65)}...` : item.label;
-    page.drawText(safeLabel, { x: 52, y, size: 9.5, font: fontRegular, color: dark });
-    page.drawText(fmtZAR(item.amount), {
-      x: width - 135,
-      y,
-      size: 9.5,
-      font: fontBold,
-      color: dark,
+  const lines: { label: string; amount: number }[] = [];
+  if (venueCost > 0 || itemizedSubtotal === 0) {
+    lines.push({
+      label: `Venue / Event Package — ${eventPackageLabel}`,
+      amount: venueCost > 0 ? venueCost : eventPortion,
     });
   }
-
-  y -= 32;
-
-  // Totals & 50/50 Deposit Breakdown Box
-  page.drawRectangle({
-    x: 40,
-    y: y - 108,
-    width: width - 80,
-    height: 112,
-    color: lightBg,
-    borderColor: gold,
-    borderWidth: 1,
+  if (cateringCost > 0) lines.push({ label: 'Catering', amount: cateringCost });
+  if (decorCost > 0) lines.push({ label: 'Decor & Styling', amount: decorCost });
+  if (soundCost > 0) lines.push({ label: 'Sound / AV', amount: soundCost });
+  if (extrasCost > 0) lines.push({ label: 'Additional Event Extras', amount: extrasCost });
+  lines.push({
+    label: 'Refundable Damage Deposit (Always Included)',
+    amount: DAMAGE_DEPOSIT,
   });
 
-  const summaryRows = [
-    { label: 'TOTAL AMOUNT (Estimated Event Total):', value: fmtZAR(data.estimatedTotal), bold: true },
-    { label: 'Estimated Event Subtotal:', value: fmtZAR(data.estimatedTotal), bold: true },
-    { label: '50% Non-Refundable Deposit (Required to Secure Date):', value: fmtZAR(data.depositDueNow), bold: false },
-    { label: 'Refundable Damage Deposit (Returned Post-Event):', value: fmtZAR(data.damageDeposit), bold: false },
-    { label: 'TOTAL UPFRONT DUE NOW (50% Deposit + R300 Damage Deposit):', value: fmtZAR(data.totalUpfrontDue), bold: true },
-    { label: '50% Balance Due (On or Before Event Date):', value: fmtZAR(data.balanceDue), bold: false },
-  ];
-
-  summaryRows.forEach((row, idx) => {
-    const rowY = y - 18 - idx * 20;
-    page.drawText(row.label, {
-      x: 52,
-      y: rowY,
-      size: row.bold ? 9.5 : 9,
-      font: row.bold ? fontBold : fontRegular,
-      color: row.bold ? gold : dark,
-    });
-    page.drawText(row.value, {
-      x: width - 135,
-      y: rowY,
-      size: row.bold ? 10 : 9,
-      font: fontBold,
-      color: row.bold ? gold : dark,
-    });
-  });
-
-  y -= 132;
-
-  // Capitec EFT Banking Details & Contract Notes
-  page.drawText('EFT PAYMENT & BANKING DETAILS', {
-    x: 40,
-    y,
-    size: 10,
-    font: fontBold,
-    color: gold,
-  });
-  y -= 16;
-
-  const bankLines = [
-    'Bank: Capitec Bank | Account Holder: Nojozi Food & Services | Account Number: 17 36 39 78 32',
-    `Payment Reference: ${data.bookingReference} (Please send Proof of Payment via WhatsApp to 069 909 0089)`,
-    'Terms: 50% booking deposit is strictly non-refundable. R300 damage deposit is refundable after inspection.',
-    'Venue cleaning is included. Maximum venue capacity is 80 guests.',
-  ];
-
-  for (const line of bankLines) {
-    page.drawText(line, { x: 40, y, size: 8.5, font: fontRegular, color: muted });
-    y -= 14;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  for (const item of lines) {
+    doc.text(item.label, 18, y);
+    doc.text(`R ${item.amount.toLocaleString()}`, 192, y, { align: 'right' });
+    y += 7;
   }
 
-  const pdfBytes = await pdfDoc.save();
-  return pdfBytes;
+  // Bold Full Total Amount at bottom of all amounts
+  doc.setDrawColor(154, 107, 38);
+  doc.setLineWidth(0.5);
+  doc.line(15, y, 195, y);
+  y += 7;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text('FULL TOTAL AMOUNT (INCL. R300 DAMAGE DEPOSIT)', 18, y);
+  doc.text(`R ${fullTotalAmount.toLocaleString()}`, 192, y, { align: 'right' });
+  y += 10;
+
+  // Payment Summary Box
+  doc.setFillColor(250, 246, 240);
+  doc.rect(15, y, 180, 44, 'F');
+  doc.setDrawColor(231, 223, 211);
+  doc.rect(15, y, 180, 44, 'S');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(154, 107, 38);
+  doc.text('PAYMENT SCHEDULE & BANKING DETAILS', 20, y + 7);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(40, 40, 40);
+  doc.text(
+    `50% Non-Refundable Deposit: R ${depositDueNow.toLocaleString()}   |   Refundable Damage Deposit: R ${DAMAGE_DEPOSIT.toLocaleString()}`,
+    20,
+    y + 14
+  );
+  doc.setFont('helvetica', 'bold');
+  doc.text(
+    `Total Due Upfront to Secure Date: R ${totalUpfrontDue.toLocaleString()}   |   Remaining Balance (on/before event): R ${balanceDue.toLocaleString()}`,
+    20,
+    y + 21
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `Bank: Capitec Bank   |   Account Number: 17 36 39 78 32   |   Account Name: Nojozi Food & Services`,
+    20,
+    y + 29
+  );
+  doc.text(
+    `Use Reference: ${bookingReference}   |   Send Proof of Payment via WhatsApp: 069 909 0089`,
+    20,
+    y + 36
+  );
+
+  const arrayBuffer = doc.output('arraybuffer');
+  return Buffer.from(new Uint8Array(arrayBuffer) as any, 'binary');
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  try {
+    const buffer = createInvoicePdfBuffer(req.body || {});
+    const base64Pdf = buffer.toString('base64');
+    return res.status(200).json({
+      success: true,
+      filename: `${String(req.body?.bookingReference || 'Nojozi-Invoice')}.pdf`,
+      base64Pdf,
+    });
+  } catch (error: any) {
+    console.error('PDF generation error:', error);
+    return res.status(500).json({ error: 'Failed to generate invoice PDF.' });
+  }
 }
