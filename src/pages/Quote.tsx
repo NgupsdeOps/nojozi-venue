@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Phone, Mail, Send } from 'lucide-react';
+import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
+import type { BookedSlot } from '../components/AvailabilityCalendar';
 import {
   buildWhatsAppBookingMessage,
   calculateQuoteTotals,
@@ -38,6 +40,44 @@ export function Quote() {
     [eventPackageLabel]
   );
 
+  const [bookedSlots, setBookedSlots] = useState<BookedSlot[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/availability')
+      .then((r) => (r.ok ? r.json() : { bookedDates: [] }))
+      .then((data) => {
+        if (active && Array.isArray(data.bookedDates)) {
+          setBookedSlots(data.bookedDates);
+        }
+      })
+      .catch(() => {
+        // Calendar still renders even if availability endpoint is offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isSelectedDateBooked = bookedSlots.some(
+    (slot) => slot.date === eventDate.slice(0, 10)
+  );
+
+  {isSelectedDateBooked && (
+  <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+    That date is already booked on the venue calendar. Please choose an open green date below.
+  </p>
+)}
+
+<div className="mt-5">
+  <AvailabilityCalendar
+    bookedSlots={bookedSlots}
+    selectedDate={eventDate}
+    onSelectDate={(iso) => setEventDate(iso)}
+    showLabels
+  />
+</div>
+
   const totals = useMemo(
     () =>
       calculateQuoteTotals({
@@ -59,6 +99,11 @@ export function Quote() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+
+    if (isSelectedDateBooked) {
+  setErrorMsg('That date is already booked. Please select an available date on the calendar.');
+  return;
+}
 
     if (
       !clientName.trim() ||
@@ -285,6 +330,19 @@ export function Quote() {
                   onChange={(e) => setEventDate(e.target.value)}
                   className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
                 />
+                {isSelectedDateBooked && (
+                  <p className="mt-1.5 text-xs font-medium text-red-700">
+                    This date is already booked. Please select an available date.
+                  </p>
+                )}
+                <div className="mt-3">
+                  <AvailabilityCalendar
+                    bookedSlots={bookedSlots}
+                    selectedDate={eventDate.slice(0, 10)}
+                    onSelectDate={setEventDate}
+                    showLabels
+                  />
+                </div>
               </div>
 
               <div>

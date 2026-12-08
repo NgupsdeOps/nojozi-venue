@@ -62,6 +62,22 @@ export function Footer() {
         <p>&copy; {new Date().getFullYear()} Nojozi Venue. All rights reserved.</p>
         <Link to="/signin" className="hover:text-stone-400 transition">Owner & Admin Login</Link>
       </div>
+
+<div className="mt-6 flex flex-col items-center justify-between gap-2 border-t border-[#e7dfd3] pt-4 text-xs text-[#6b6054] sm:flex-row">
+  <span>© {new Date().getFullYear()} Nojozi Food &amp; Services. All rights reserved.</span>
+  <span>
+    Built by{' '}
+    <a
+      href="https://madix-studio.vercel.app/"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-semibold text-[#9a6b26] underline underline-offset-4 hover:text-[#7c541c]"
+    >
+      MADIX Studio
+    </a>
+  </span>
+</div>
+
     </footer>
   );
 }
