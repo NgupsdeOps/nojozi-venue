@@ -63,21 +63,6 @@ export function Quote() {
     (slot) => slot.date === eventDate.slice(0, 10)
   );
 
-  {isSelectedDateBooked && (
-  <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-    That date is already booked on the venue calendar. Please choose an open green date below.
-  </p>
-)}
-
-<div className="mt-5">
-  <AvailabilityCalendar
-    bookedSlots={bookedSlots}
-    selectedDate={eventDate}
-    onSelectDate={(iso) => setEventDate(iso)}
-    showLabels
-  />
-</div>
-
   const totals = useMemo(
     () =>
       calculateQuoteTotals({

@@ -29,7 +29,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'Invalid admin password.' });
   }
 
-  let connection: mysql.Connection | null = null;
+  let connection: Awaited<ReturnType<typeof mysql.createConnection>> | null = null;
 
     try {
       connection = await mysql.createConnection({
