@@ -1,5 +1,4 @@
 import mysql from 'mysql2/promise';
-import { createInvoicePdfBuffer } from './generateInvoicePdf.js';
 
 declare const process: { env: Record<string, string | undefined> };
 declare const fetch: (url: string, init?: any) => Promise<any>;
@@ -75,7 +74,6 @@ async function sendBookingEmailIfConfigured(params: {
   guestCount: number;
   estimatedTotal: number;
   specialRequests: string;
-  rawPayload: Record<string, any>;
 }): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return;
@@ -91,29 +89,6 @@ async function sendBookingEmailIfConfigured(params: {
     new Set([adminEmail, params.clientEmail].filter((e) => e && e.includes('@')))
   );
   if (recipients.length === 0) return;
-
-  let attachments: any[] = [];
-  try {
-    const pdfBuffer = createInvoicePdfBuffer({
-      ...params.rawPayload,
-      bookingReference: params.bookingReference,
-      clientName: params.clientName,
-      clientEmail: params.clientEmail,
-      clientPhone: params.clientPhone,
-      eventDate: params.eventDate,
-      eventPackageLabel: params.eventType,
-      guestCount: params.guestCount,
-      estimatedTotal: params.estimatedTotal,
-    });
-    attachments = [
-      {
-        filename: `${params.bookingReference}.pdf`,
-        content: pdfBuffer.toString('base64'),
-      },
-    ];
-  } catch (pdfErr) {
-    console.warn('Email PDF attachment skipped:', pdfErr);
-  }
 
   const html = `
     <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
@@ -138,7 +113,6 @@ async function sendBookingEmailIfConfigured(params: {
       to: recipients,
       subject: `Booking Quotation & Invoice — ${params.bookingReference} (${params.eventDate})`,
       html,
-      attachments,
     }),
   });
 }
@@ -251,7 +225,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       payment_status: 'unpaid',
     };
 
-    // Ensure any required NOT NULL column without a default gets a safe fallback value
     for (const row of colList) {
       const field = String(row.Field || row.field || '');
       const isNull = String(row.Null || row.null || '').toUpperCase() === 'YES';
@@ -300,7 +273,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         guestCount,
         estimatedTotal,
         specialRequests,
-        rawPayload: payload,
       });
     } catch (emailErr) {
       console.error('Booking email error:', emailErr);
