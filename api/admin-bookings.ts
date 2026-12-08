@@ -31,14 +31,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   let connection: mysql.Connection | null = null;
 
-  try {
-    connection = await mysql.createConnection({
-      host: process.env.DB_HOST,
-      port: Number(process.env.DB_PORT || 3306),
-      user: process.env.DB_USER,
-      password: process.env.DB_PASSWORD,
-      database: process.env.DB_NAME,
-    });
+    try {
+      connection = await mysql.createConnection({
+        host: process.env.MYSQL_HOST,
+        port: Number(process.env.MYSQL_PORT || 4000),
+        user: process.env.MYSQL_USER,
+        password: process.env.MYSQL_PASSWORD,
+        database: process.env.MYSQL_DATABASE || 'nojozi_venue',
+        ssl: {
+          minVersion: 'TLSv1.2',
+          rejectUnauthorized: true,
+        },
+      });
 
     // 1. GET: Fetch all bookings for Upcoming / Past tracking
     if (req.method === 'GET') {
