@@ -1,7 +1,16 @@
 import { useEffect } from 'react';
 import { Star, ExternalLink } from 'lucide-react';
+import { usePageMeta } from '../lib/usePageMeta';
 
 export function Reviews() {
+
+  usePageMeta({
+  title: 'Client Reviews & Testimonials | Nojozi Venue Kibler Park',
+  description:
+    'Read verified client reviews from weddings, birthday celebrations, and corporate events hosted at Nojozi Venue in Johannesburg South.',
+  canonicalPath: '/reviews',
+});
+
   useEffect(() => {
     const script = document.createElement('script');
     script.src = "https://cdn.trustindex.io/loader.js?951831985d9927376e967925c55";

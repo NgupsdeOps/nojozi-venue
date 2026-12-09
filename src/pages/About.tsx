@@ -4,8 +4,17 @@ import { Link } from 'react-router-dom';
 import EventBookingImg from '../assets/EventBooking.jpg';
 import cocktailtableImg from '../assets/cocktailtable.jpeg';
 import UpdatedvenuepicImg from '../assets/Updatedvenuepic.png';
+import { usePageMeta } from '../lib/usePageMeta';
 
 export function About() {
+
+  usePageMeta({
+  title: 'About Nojozi Venue | 18 Milner Drive, Kibler Park',
+  description:
+    'Learn about Nojozi Venue, our indoor and outdoor event facilities in Kibler Park, Johannesburg South, and our commitment to seamless event hosting.',
+  canonicalPath: '/about',
+});
+
   return (
     <div className="bg-[#FAF7F2] text-stone-900 font-sans min-h-screen">
       {/* HEADER SECTION */}

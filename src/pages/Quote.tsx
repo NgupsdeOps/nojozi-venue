@@ -14,8 +14,17 @@ import {
   VENUE_DETAILS,
 } from '../lib/bookingContract';
 import { downloadInvoicePdf } from '../lib/invoicePdfClient';
+import { usePageMeta } from '../lib/usePageMeta';
 
 export function Quote() {
+
+usePageMeta({
+  title: 'Build an Instant Event Quote | Nojozi Venue Johannesburg South',
+  description:
+    'Calculate an instant venue hire estimate, select your event date, and reserve Nojozi Venue in Kibler Park online.',
+  canonicalPath: '/quote',
+});
+
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientPhone, setClientPhone] = useState('');

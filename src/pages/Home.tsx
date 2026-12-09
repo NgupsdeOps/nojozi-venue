@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { useEffect } from 'react';
 import { ArrowRight, Check, Phone, Mail, MapPin } from 'lucide-react';
 import venueHero from '../assets/Updatedvenuepic.png';
 import poolImg from '../assets/Poolside.jpg';
@@ -32,6 +33,28 @@ const VENUE_SERVICES = [
 ];
 
 export function Home() {
+  useEffect(() => {
+    document.title = 'Nojozi Venue | Event, Wedding & Conference Venue in Kibler Park';
+
+    const description =
+      'Celebrate weddings, corporate conferences, and private events at Nojozi Venue (18 Milner Drive, Kibler Park, Johannesburg South). Check live availability and build an instant quote.';
+    let descriptionMeta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (!descriptionMeta) {
+      descriptionMeta = document.createElement('meta');
+      descriptionMeta.name = 'description';
+      document.head.appendChild(descriptionMeta);
+    }
+    descriptionMeta.content = description;
+
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = `${window.location.origin}/`;
+  }, []);
+
   return (
     <div className="bg-[#FAF7F2] text-stone-900 font-sans">
       {/* Hero Banner */}

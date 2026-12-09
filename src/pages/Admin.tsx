@@ -12,6 +12,7 @@ import {
 import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
 import type { BookedSlot } from '../components/AvailabilityCalendar';
 import { downloadInvoicePdf } from '../lib/invoicePdfClient';
+import { usePageMeta } from '../lib/usePageMeta';
 
 interface BookingRecord {
   id: number;
@@ -32,6 +33,14 @@ interface BookingRecord {
 }
 
 export default function Admin() {
+
+  usePageMeta({
+  title: 'Admin Dashboard | Nojozi Venue',
+  description: 'Internal venue operations and booking schedule.',
+  canonicalPath: '/admin',
+  noIndex: true,
+});
+
   const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem('njz_admin_key') || '');
   const [passwordInput, setPasswordInput] = useState('');
   const [isAuthenticated, setIsAuthenticated] = useState(false);

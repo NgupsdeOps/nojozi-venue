@@ -7,6 +7,9 @@ import lobolagatheringImg from '../assets/lobolagathering.jpeg';
 import buffetImg from '../assets/Buffet.jpg';
 import privatefunctionImg from '../assets/Privatefunction.jpeg';
 import cateringImg from '../assets/Catering.jpg';
+import { usePageMeta } from '../lib/usePageMeta';
+
+
 
 const SERVICES = [
   {
@@ -42,6 +45,14 @@ const SERVICES = [
 ];
 
 export function Services() {
+
+  usePageMeta({
+  title: 'Venue Packages & Event Services | Nojozi Venue Kibler Park',
+  description:
+    'Explore full-day conference packages, private party venue hire, decor, and catering options at Nojozi Venue in Kibler Park, Johannesburg South.',
+  canonicalPath: '/services',
+});
+
   return (
     <div className="bg-[#FAF7F2] min-h-screen py-16 px-6 font-sans text-stone-900">
       <div className="max-w-7xl mx-auto">
