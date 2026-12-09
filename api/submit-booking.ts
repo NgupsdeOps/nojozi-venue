@@ -1,8 +1,16 @@
 import mysql from 'mysql2/promise';
 import nodemailer from 'nodemailer';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 declare const process: { env: Record<string, string | undefined> };
 declare const fetch: (url: string, init?: any) => Promise<any>;
+
+interface NodeBuffer extends Uint8Array {
+  toString(encoding?: string): string;
+}
+declare const Buffer: {
+  from(data: Uint8Array): NodeBuffer;
+};
 
 interface VercelRequest {
   method?: string;
@@ -50,7 +58,6 @@ async function openTidbConnection(): Promise<mysql.Connection> {
     throw new Error('Database credentials are missing in Vercel environment variables.');
   }
 
-
   const attempts: mysql.ConnectionOptions[] = [
     { host, port, user, password, database, connectTimeout: 10000, ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true } },
     { host, port, user, password, database, connectTimeout: 10000, ssl: { rejectUnauthorized: false } },
@@ -68,16 +75,281 @@ async function openTidbConnection(): Promise<mysql.Connection> {
   throw lastError;
 }
 
+async function generateInvoicePdfBuffer(booking: {
+  bookingReference: string;
+  clientName: string;
+  clientEmail: string;
+  clientPhone: string;
+  eventDate: string;
+  eventType: string;
+  guestCount: number;
+  subtotal: number;
+  estimatedTotal: number;
+  depositAmount: number;
+  balanceAmount: number;
+  specialRequests: string;
+}): Promise<NodeBuffer> {
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]); // A4
+  const { width, height } = page.getSize();
+
+  const serifBold = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
+  const sans = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const sansBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const dark = rgb(0.17, 0.15, 0.13);
+  const muted = rgb(0.42, 0.38, 0.34);
+  const gold = rgb(0.72, 0.53, 0.18);
+  const cream = rgb(0.98, 0.96, 0.94);
+  const line = rgb(0.88, 0.84, 0.78);
+
+  // Header Banner
+  page.drawRectangle({
+    x: 0,
+    y: height - 115,
+    width,
+    height: 115,
+    color: cream,
+  });
+
+  page.drawText('NOJOZI VENUE', {
+    x: 48,
+    y: height - 52,
+    size: 24,
+    font: serifBold,
+    color: dark,
+  });
+
+  page.drawText('18 Milner Drive, Kibler Park, Johannesburg South', {
+    x: 48,
+    y: height - 72,
+    size: 10,
+    font: sans,
+    color: muted,
+  });
+
+  page.drawText('Tel / WhatsApp: 069 909 0089  |  Email: nojozirestaurant@gmail.com', {
+    x: 48,
+    y: height - 88,
+    size: 10,
+    font: sans,
+    color: muted,
+  });
+
+  page.drawText('QUOTE & INVOICE', {
+    x: width - 195,
+    y: height - 52,
+    size: 15,
+    font: sansBold,
+    color: gold,
+  });
+
+  page.drawText(`Ref: ${booking.bookingReference}`, {
+    x: width - 195,
+    y: height - 72,
+    size: 10,
+    font: sansBold,
+    color: dark,
+  });
+
+  const issuedDate = new Date().toISOString().slice(0, 10);
+  page.drawText(`Issued: ${issuedDate}`, {
+    x: width - 195,
+    y: height - 88,
+    size: 10,
+    font: sans,
+    color: muted,
+  });
+
+  let y = height - 150;
+
+  // Client & Event Details
+  page.drawText('BILLED TO', { x: 48, y, size: 9, font: sansBold, color: gold });
+  page.drawText('EVENT DETAILS', { x: 315, y, size: 9, font: sansBold, color: gold });
+  y -= 18;
+
+  page.drawText(booking.clientName, { x: 48, y, size: 11, font: sansBold, color: dark });
+  page.drawText(`Event Date: ${booking.eventDate}`, { x: 315, y, size: 11, font: sansBold, color: dark });
+  y -= 16;
+
+  page.drawText(`Phone: ${booking.clientPhone || 'Not provided'}`, { x: 48, y, size: 10, font: sans, color: muted });
+  page.drawText(`Guests: ${booking.guestCount} guests`, { x: 315, y, size: 10, font: sans, color: muted });
+  y -= 16;
+
+  page.drawText(`Email: ${booking.clientEmail || 'Not provided'}`, { x: 48, y, size: 10, font: sans, color: muted });
+  page.drawText('Status: Pending Deposit Confirmation', { x: 315, y, size: 10, font: sans, color: muted });
+
+  y -= 34;
+
+  // Table Header
+  page.drawRectangle({
+    x: 48,
+    y: y - 6,
+    width: width - 96,
+    height: 24,
+    color: cream,
+  });
+  page.drawText('DESCRIPTION', { x: 56, y: y + 2, size: 9, font: sansBold, color: dark });
+  page.drawText('AMOUNT (ZAR)', { x: width - 140, y: y + 2, size: 9, font: sansBold, color: dark });
+
+  y -= 28;
+
+  // Row 1: Venue Package & Services
+  const packageLabel = booking.eventType.slice(0, 62);
+  page.drawText(packageLabel, { x: 56, y, size: 10.5, font: sans, color: dark });
+  page.drawText(`R ${booking.subtotal.toLocaleString()}`, {
+    x: width - 140,
+    y,
+    size: 10.5,
+    font: sans,
+    color: dark,
+  });
+
+  y -= 14;
+  page.drawLine({
+    start: { x: 48, y },
+    end: { x: width - 48, y },
+    thickness: 0.7,
+    color: line,
+  });
+
+  y -= 20;
+
+  // Row 2: Refundable Damage Deposit
+  page.drawText('Refundable Damage Deposit (Mandatory Venue Security)', {
+    x: 56,
+    y,
+    size: 10.5,
+    font: sans,
+    color: dark,
+  });
+  page.drawText(`R ${DAMAGE_DEPOSIT.toLocaleString()}`, {
+    x: width - 140,
+    y,
+    size: 10.5,
+    font: sans,
+    color: dark,
+  });
+
+  y -= 14;
+  page.drawLine({
+    start: { x: 48, y },
+    end: { x: width - 48, y },
+    thickness: 1,
+    color: dark,
+  });
+
+  y -= 26;
+
+  // Totals Section
+  page.drawText('FULL TOTAL AMOUNT (INCL. R300 DAMAGE DEPOSIT):', {
+    x: 165,
+    y,
+    size: 10.5,
+    font: sansBold,
+    color: dark,
+  });
+  page.drawText(`R ${booking.estimatedTotal.toLocaleString()}`, {
+    x: width - 140,
+    y,
+    size: 12,
+    font: sansBold,
+    color: dark,
+  });
+
+  y -= 22;
+  page.drawText('50% Deposit Required to Secure Date:', {
+    x: 230,
+    y,
+    size: 10,
+    font: sansBold,
+    color: gold,
+  });
+  page.drawText(`R ${booking.depositAmount.toLocaleString()}`, {
+    x: width - 140,
+    y,
+    size: 10.5,
+    font: sansBold,
+    color: gold,
+  });
+
+  y -= 20;
+  page.drawText('Remaining 50% Balance (Due Prior to Event):', {
+    x: 205,
+    y,
+    size: 10,
+    font: sans,
+    color: muted,
+  });
+  page.drawText(`R ${booking.balanceAmount.toLocaleString()}`, {
+    x: width - 140,
+    y,
+    size: 10,
+    font: sans,
+    color: muted,
+  });
+
+  if (booking.specialRequests) {
+    y -= 36;
+    page.drawText('CLIENT NOTES & SPECIAL REQUESTS', {
+      x: 48,
+      y,
+      size: 9,
+      font: sansBold,
+      color: gold,
+    });
+    y -= 16;
+    page.drawText(booking.specialRequests.slice(0, 95), {
+      x: 48,
+      y,
+      size: 10,
+      font: sans,
+      color: dark,
+    });
+  }
+
+  // Footer Terms
+  page.drawLine({
+    start: { x: 48, y: 95 },
+    end: { x: width - 48, y: 95 },
+    thickness: 0.7,
+    color: line,
+  });
+  page.drawText(
+    'Please quote your booking reference on all payments and WhatsApp correspondence.',
+    { x: 48, y: 78, size: 9, font: sans, color: muted }
+  );
+  page.drawText(
+    'The R300 damage deposit is refunded after post-event inspection confirms no venue damage.',
+    { x: 48, y: 64, size: 9, font: sans, color: muted }
+  );
+
+  const pdfBytes = await pdfDoc.save();
+  return Buffer.from(pdfBytes);
+}
+
 async function sendSingleEmail(params: {
   to: string;
   subject: string;
   html: string;
   replyTo?: string;
+  attachmentFilename?: string;
+  attachmentBuffer?: ReturnType<typeof Buffer.from>;
 }): Promise<{ ok: boolean; provider?: string; error?: string }> {
   const smtpUser = (process.env.SMTP_EMAIL || process.env.EMAIL_USER || '').trim();
   const smtpPass = (process.env.SMTP_APP_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
 
-  // 1. Primary: Gmail SMTP via Nodemailer (delivers to any external email address)
+  const attachments =
+    params.attachmentFilename && params.attachmentBuffer
+      ? [
+          {
+            filename: params.attachmentFilename,
+            content: params.attachmentBuffer,
+            contentType: 'application/pdf',
+          },
+        ]
+      : undefined;
+
   if (smtpUser && smtpPass) {
     try {
       const transporter = nodemailer.createTransport({
@@ -96,25 +368,34 @@ async function sendSingleEmail(params: {
         replyTo: params.replyTo || smtpUser,
         subject: params.subject,
         html: params.html,
+        attachments,
       });
 
       return { ok: true, provider: 'smtp' };
     } catch (smtpErr: any) {
       console.error(`SMTP failed for ${params.to}:`, smtpErr?.message || smtpErr);
-      // Fall through to Resend if configured
       if (!process.env.RESEND_API_KEY) {
         return { ok: false, provider: 'smtp', error: smtpErr?.message || 'SMTP send failed' };
       }
     }
   }
 
-  // 2. Fallback: Resend API
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
   if (resendKey) {
     try {
       const fromEmail = (
         process.env.RESEND_FROM_EMAIL || 'Nojozi Venue <onboarding@resend.dev>'
       ).trim();
+
+      const resendAttachments =
+        params.attachmentFilename && params.attachmentBuffer
+          ? [
+              {
+                filename: params.attachmentFilename,
+                content: params.attachmentBuffer.toString('base64'),
+              },
+            ]
+          : undefined;
 
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -128,6 +409,7 @@ async function sendSingleEmail(params: {
           reply_to: params.replyTo || undefined,
           subject: params.subject,
           html: params.html,
+          attachments: resendAttachments,
         }),
       });
 
@@ -160,6 +442,7 @@ async function dispatchBookingNotifications(booking: {
   subtotal: number;
   estimatedTotal: number;
   depositAmount: number;
+  balanceAmount: number;
   specialRequests: string;
 }) {
   const configuredOwners = (process.env.BOOKING_NOTIFY_EMAIL || '')
@@ -174,6 +457,15 @@ async function dispatchBookingNotifications(booking: {
       'nojozirestaurant@gmail.com',
     ])
   );
+
+  let pdfBuffer: ReturnType<typeof Buffer.from> | undefined;
+  const pdfFilename = `Nojozi-Venue-Invoice-${booking.bookingReference}.pdf`;
+
+  try {
+    pdfBuffer = await generateInvoicePdfBuffer(booking);
+  } catch (pdfErr: any) {
+    console.error('Invoice PDF generation error:', pdfErr?.message || pdfErr);
+  }
 
   const summaryRows = `
     <tr><td style="padding:6px 0;color:#6b6257;">Reference:</td><td style="padding:6px 0;font-weight:bold;">${booking.bookingReference}</td></tr>
@@ -192,11 +484,10 @@ async function dispatchBookingNotifications(booking: {
 
   const results: Record<string, any> = {};
 
-  // 1. Send notification to ALL owner/admin addresses
   const ownerHtml = `
     <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
       <h2 style="margin-top:0;">New Venue Quote Request — ${booking.bookingReference}</h2>
-      <p style="font-family:Arial,sans-serif;font-size:14px;">A new booking quote has been logged into your Nojozi Venue admin dashboard.</p>
+      <p style="font-family:Arial,sans-serif;font-size:14px;">A new booking quote has been logged into your Nojozi Venue admin dashboard. The official PDF quote/invoice is attached.</p>
       <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
     </div>
   `;
@@ -207,16 +498,17 @@ async function dispatchBookingNotifications(booking: {
       subject: `New Booking Quote (${booking.bookingReference}) — ${booking.clientName} on ${booking.eventDate}`,
       html: ownerHtml,
       replyTo: booking.clientEmail.includes('@') ? booking.clientEmail : undefined,
+      attachmentFilename: pdfBuffer ? pdfFilename : undefined,
+      attachmentBuffer: pdfBuffer,
     });
   }
 
-  // 2. Send confirmation copy to Client (if they entered a distinct email)
   const cleanClientEmail = booking.clientEmail.trim().toLowerCase();
   if (cleanClientEmail && cleanClientEmail.includes('@') && !ownerRecipients.includes(cleanClientEmail)) {
     const clientHtml = `
       <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
         <h2 style="margin-top:0;">Your Nojozi Venue Quote — ${booking.bookingReference}</h2>
-        <p style="font-family:Arial,sans-serif;font-size:14px;">Hi ${booking.clientName}, thank you for requesting a quote with Nojozi Venue (18 Milner Drive, Kibler Park). Here is a summary of your estimate:</p>
+        <p style="font-family:Arial,sans-serif;font-size:14px;">Hi ${booking.clientName}, thank you for requesting a quote with Nojozi Venue (18 Milner Drive, Kibler Park). Please find your official quote/invoice PDF attached, along with a summary below:</p>
         <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
         <p style="font-family:Arial,sans-serif;font-size:13px;color:#6b6257;margin-top:18px;">
           To secure your date, please reply to this email or message our coordinator on WhatsApp (069 909 0089) with your reference <strong>${booking.bookingReference}</strong>.
@@ -225,9 +517,11 @@ async function dispatchBookingNotifications(booking: {
     `;
     results.client = await sendSingleEmail({
       to: cleanClientEmail,
-      subject: `Nojozi Venue Quote Confirmation (${booking.bookingReference}) — ${booking.eventDate}`,
+      subject: `Nojozi Venue Quote & Invoice (${booking.bookingReference}) — ${booking.eventDate}`,
       html: clientHtml,
       replyTo: 'nojozirestaurant@gmail.com',
+      attachmentFilename: pdfBuffer ? pdfFilename : undefined,
+      attachmentBuffer: pdfBuffer,
     });
   }
 
@@ -235,6 +529,7 @@ async function dispatchBookingNotifications(booking: {
 
   return {
     emailSent: failedEntries.length === 0,
+    pdfAttached: Boolean(pdfBuffer),
     details: results,
     emailError:
       failedEntries
@@ -282,6 +577,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       rawEstimated >= DAMAGE_DEPOSIT ? rawEstimated : rawEstimated + DAMAGE_DEPOSIT;
     const subtotal = Math.max(0, estimatedTotal - DAMAGE_DEPOSIT);
     const depositAmount = Math.round(estimatedTotal * 0.5);
+    const balanceAmount = estimatedTotal - depositAmount;
 
     const selectedExtras =
       typeof payload.selectedExtras === 'string'
@@ -365,6 +661,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       subtotal,
       estimatedTotal,
       depositAmount,
+      balanceAmount,
       specialRequests,
     });
 
@@ -374,6 +671,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       estimatedTotal,
       insertId: result?.insertId ?? null,
       emailSent: emailStatus.emailSent,
+      pdfAttached: emailStatus.pdfAttached,
       emailError: emailStatus.emailError,
       emailDetails: emailStatus.details,
     });
