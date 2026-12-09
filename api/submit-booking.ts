@@ -50,6 +50,7 @@ async function openTidbConnection(): Promise<mysql.Connection> {
     throw new Error('Database credentials are missing in Vercel environment variables.');
   }
 
+
   const attempts: mysql.ConnectionOptions[] = [
     { host, port, user, password, database, connectTimeout: 10000, ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true } },
     { host, port, user, password, database, connectTimeout: 10000, ssl: { rejectUnauthorized: false } },
@@ -161,12 +162,18 @@ async function dispatchBookingNotifications(booking: {
   depositAmount: number;
   specialRequests: string;
 }) {
-  const ownerEmail = (
-    process.env.BOOKING_NOTIFY_EMAIL ||
-    process.env.ADMIN_EMAIL ||
-    process.env.SMTP_EMAIL ||
-    'nojozirestaurant@gmail.com'
-  ).trim();
+  const configuredOwners = (process.env.BOOKING_NOTIFY_EMAIL || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => e.includes('@'));
+
+  const ownerRecipients = Array.from(
+    new Set([
+      ...configuredOwners,
+      'madixstudio@gmail.com',
+      'nojozirestaurant@gmail.com',
+    ])
+  );
 
   const summaryRows = `
     <tr><td style="padding:6px 0;color:#6b6257;">Reference:</td><td style="padding:6px 0;font-weight:bold;">${booking.bookingReference}</td></tr>
@@ -185,25 +192,27 @@ async function dispatchBookingNotifications(booking: {
 
   const results: Record<string, any> = {};
 
-  // 1. Send notification to Venue Owner
-  if (ownerEmail && ownerEmail.includes('@')) {
-    const ownerHtml = `
-      <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
-        <h2 style="margin-top:0;">New Venue Quote Request — ${booking.bookingReference}</h2>
-        <p style="font-family:Arial,sans-serif;font-size:14px;">A new booking quote has been logged into your Nojozi Venue admin dashboard.</p>
-        <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
-      </div>
-    `;
-    results.owner = await sendSingleEmail({
-      to: ownerEmail,
+  // 1. Send notification to ALL owner/admin addresses
+  const ownerHtml = `
+    <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
+      <h2 style="margin-top:0;">New Venue Quote Request — ${booking.bookingReference}</h2>
+      <p style="font-family:Arial,sans-serif;font-size:14px;">A new booking quote has been logged into your Nojozi Venue admin dashboard.</p>
+      <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
+    </div>
+  `;
+
+  for (const recipient of ownerRecipients) {
+    results[recipient] = await sendSingleEmail({
+      to: recipient,
       subject: `New Booking Quote (${booking.bookingReference}) — ${booking.clientName} on ${booking.eventDate}`,
       html: ownerHtml,
       replyTo: booking.clientEmail.includes('@') ? booking.clientEmail : undefined,
     });
   }
 
-  // 2. Send confirmation copy to Client (if they entered an email)
-  if (booking.clientEmail && booking.clientEmail.includes('@')) {
+  // 2. Send confirmation copy to Client (if they entered a distinct email)
+  const cleanClientEmail = booking.clientEmail.trim().toLowerCase();
+  if (cleanClientEmail && cleanClientEmail.includes('@') && !ownerRecipients.includes(cleanClientEmail)) {
     const clientHtml = `
       <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
         <h2 style="margin-top:0;">Your Nojozi Venue Quote — ${booking.bookingReference}</h2>
@@ -215,25 +224,21 @@ async function dispatchBookingNotifications(booking: {
       </div>
     `;
     results.client = await sendSingleEmail({
-      to: booking.clientEmail,
+      to: cleanClientEmail,
       subject: `Nojozi Venue Quote Confirmation (${booking.bookingReference}) — ${booking.eventDate}`,
       html: clientHtml,
-      replyTo: ownerEmail.includes('@') ? ownerEmail : undefined,
+      replyTo: 'nojozirestaurant@gmail.com',
     });
   }
 
-  const ownerOk = results.owner ? results.owner.ok : false;
-  const clientOk = results.client ? results.client.ok : true;
+  const failedEntries = Object.entries(results).filter(([, r]) => !r.ok);
 
   return {
-    emailSent: ownerOk && clientOk,
+    emailSent: failedEntries.length === 0,
     details: results,
     emailError:
-      [
-        results.owner && !results.owner.ok ? `Owner (${results.owner.provider}): ${results.owner.error}` : '',
-        results.client && !results.client.ok ? `Client (${results.client.provider}): ${results.client.error}` : '',
-      ]
-        .filter(Boolean)
+      failedEntries
+        .map(([target, r]) => `${target} (${r.provider}): ${r.error}`)
         .join(' | ') || null,
   };
 }
