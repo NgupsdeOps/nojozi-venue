@@ -1,4 +1,5 @@
 import mysql from 'mysql2/promise';
+import nodemailer from 'nodemailer';
 
 declare const process: { env: Record<string, string | undefined> };
 declare const fetch: (url: string, init?: any) => Promise<any>;
@@ -29,34 +30,36 @@ function parseBody(body: VercelRequest['body']): Record<string, any> {
   return body;
 }
 
-async function openTidbConnection(config: {
-  host: string;
-  port: number;
-  user: string;
-  password: string;
-  database: string;
-}): Promise<mysql.Connection> {
+async function openTidbConnection(): Promise<mysql.Connection> {
+  const host =
+    process.env.MYSQL_HOST || process.env.DB_HOST || process.env.TIDB_HOST || '';
+  const port = Number(
+    process.env.MYSQL_PORT || process.env.DB_PORT || process.env.TIDB_PORT || 4000
+  );
+  const user =
+    process.env.MYSQL_USER || process.env.DB_USER || process.env.TIDB_USER || '';
+  const password =
+    process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || process.env.TIDB_PASSWORD || '';
+  const database =
+    process.env.MYSQL_DATABASE ||
+    process.env.DB_NAME ||
+    process.env.TIDB_DATABASE ||
+    'nojozi_venue';
+
+  if (!host || !user || !password) {
+    throw new Error('Database credentials are missing in Vercel environment variables.');
+  }
+
   const attempts: mysql.ConnectionOptions[] = [
-    {
-      ...config,
-      connectTimeout: 10000,
-      ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true },
-    },
-    {
-      ...config,
-      connectTimeout: 10000,
-      ssl: { rejectUnauthorized: false },
-    },
-    {
-      ...config,
-      connectTimeout: 10000,
-    },
+    { host, port, user, password, database, connectTimeout: 10000, ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true } },
+    { host, port, user, password, database, connectTimeout: 10000, ssl: { rejectUnauthorized: false } },
+    { host, port, user, password, database, connectTimeout: 10000 },
   ];
 
   let lastError: any;
-  for (const options of attempts) {
+  for (const opts of attempts) {
     try {
-      return await mysql.createConnection(options);
+      return await mysql.createConnection(opts);
     } catch (err) {
       lastError = err;
     }
@@ -64,7 +67,88 @@ async function openTidbConnection(config: {
   throw lastError;
 }
 
-async function sendBookingEmailIfConfigured(params: {
+async function sendSingleEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+  replyTo?: string;
+}): Promise<{ ok: boolean; provider?: string; error?: string }> {
+  const smtpUser = (process.env.SMTP_EMAIL || process.env.EMAIL_USER || '').trim();
+  const smtpPass = (process.env.SMTP_APP_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
+
+  // 1. Primary: Gmail SMTP via Nodemailer (delivers to any external email address)
+  if (smtpUser && smtpPass) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: 'smtp.gmail.com',
+        port: 465,
+        secure: true,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+      });
+
+      await transporter.sendMail({
+        from: `"Nojozi Venue" <${smtpUser}>`,
+        to: params.to,
+        replyTo: params.replyTo || smtpUser,
+        subject: params.subject,
+        html: params.html,
+      });
+
+      return { ok: true, provider: 'smtp' };
+    } catch (smtpErr: any) {
+      console.error(`SMTP failed for ${params.to}:`, smtpErr?.message || smtpErr);
+      // Fall through to Resend if configured
+      if (!process.env.RESEND_API_KEY) {
+        return { ok: false, provider: 'smtp', error: smtpErr?.message || 'SMTP send failed' };
+      }
+    }
+  }
+
+  // 2. Fallback: Resend API
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  if (resendKey) {
+    try {
+      const fromEmail = (
+        process.env.RESEND_FROM_EMAIL || 'Nojozi Venue <onboarding@resend.dev>'
+      ).trim();
+
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [params.to],
+          reply_to: params.replyTo || undefined,
+          subject: params.subject,
+          html: params.html,
+        }),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text();
+        return { ok: false, provider: 'resend', error: errText };
+      }
+
+      return { ok: true, provider: 'resend' };
+    } catch (resendErr: any) {
+      return {
+        ok: false,
+        provider: 'resend',
+        error: resendErr?.message || 'Resend request failed',
+      };
+    }
+  }
+
+  return { ok: false, error: 'Neither SMTP_EMAIL/SMTP_APP_PASSWORD nor RESEND_API_KEY is configured.' };
+}
+
+async function dispatchBookingNotifications(booking: {
   bookingReference: string;
   clientName: string;
   clientEmail: string;
@@ -72,49 +156,86 @@ async function sendBookingEmailIfConfigured(params: {
   eventDate: string;
   eventType: string;
   guestCount: number;
+  subtotal: number;
   estimatedTotal: number;
+  depositAmount: number;
   specialRequests: string;
-}): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) return;
-
-  const adminEmail =
+}) {
+  const ownerEmail = (
     process.env.BOOKING_NOTIFY_EMAIL ||
     process.env.ADMIN_EMAIL ||
-    'nojozirestaurant@gmail.com';
-  const fromEmail =
-    process.env.RESEND_FROM_EMAIL || 'Nojozi Venue <onboarding@resend.dev>';
+    process.env.SMTP_EMAIL ||
+    'nojozirestaurant@gmail.com'
+  ).trim();
 
-  const recipients = Array.from(
-    new Set([adminEmail, params.clientEmail].filter((e) => e && e.includes('@')))
-  );
-  if (recipients.length === 0) return;
-
-  const html = `
-    <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
-      <h2>New Booking Request — ${params.bookingReference}</h2>
-      <p><strong>Client:</strong> ${params.clientName} (${params.clientPhone || '-'} | ${params.clientEmail || '-'})</p>
-      <p><strong>Package / Event:</strong> ${params.eventType}</p>
-      <p><strong>Event Date:</strong> ${params.eventDate}</p>
-      <p><strong>Guests:</strong> ${params.guestCount}</p>
-      <p><strong>Full Total (Incl. R300 Damage Deposit):</strong> R ${params.estimatedTotal.toLocaleString()}</p>
-      <p><strong>Special Requests:</strong> ${params.specialRequests || 'None'}</p>
-    </div>
+  const summaryRows = `
+    <tr><td style="padding:6px 0;color:#6b6257;">Reference:</td><td style="padding:6px 0;font-weight:bold;">${booking.bookingReference}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Client Name:</td><td style="padding:6px 0;">${booking.clientName}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Phone / WhatsApp:</td><td style="padding:6px 0;">${booking.clientPhone || 'Not provided'}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Client Email:</td><td style="padding:6px 0;">${booking.clientEmail || 'Not provided'}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Event Date:</td><td style="padding:6px 0;">${booking.eventDate}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Package / Event:</td><td style="padding:6px 0;">${booking.eventType}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Guests:</td><td style="padding:6px 0;">${booking.guestCount}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Services Subtotal:</td><td style="padding:6px 0;">R ${booking.subtotal.toLocaleString()}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Refundable Damage Deposit:</td><td style="padding:6px 0;">R ${DAMAGE_DEPOSIT.toLocaleString()}</td></tr>
+    <tr><td style="padding:8px 0;border-top:1px solid #e5dccb;font-weight:bold;">Full Total Amount:</td><td style="padding:8px 0;border-top:1px solid #e5dccb;font-weight:bold;font-size:16px;">R ${booking.estimatedTotal.toLocaleString()}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">50% Deposit Required:</td><td style="padding:6px 0;">R ${booking.depositAmount.toLocaleString()}</td></tr>
+    <tr><td style="padding:6px 0;color:#6b6257;">Notes / Requests:</td><td style="padding:6px 0;">${booking.specialRequests || 'None'}</td></tr>
   `;
 
-  await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: recipients,
-      subject: `Booking Quotation & Invoice — ${params.bookingReference} (${params.eventDate})`,
-      html,
-    }),
-  });
+  const results: Record<string, any> = {};
+
+  // 1. Send notification to Venue Owner
+  if (ownerEmail && ownerEmail.includes('@')) {
+    const ownerHtml = `
+      <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
+        <h2 style="margin-top:0;">New Venue Quote Request — ${booking.bookingReference}</h2>
+        <p style="font-family:Arial,sans-serif;font-size:14px;">A new booking quote has been logged into your Nojozi Venue admin dashboard.</p>
+        <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
+      </div>
+    `;
+    results.owner = await sendSingleEmail({
+      to: ownerEmail,
+      subject: `New Booking Quote (${booking.bookingReference}) — ${booking.clientName} on ${booking.eventDate}`,
+      html: ownerHtml,
+      replyTo: booking.clientEmail.includes('@') ? booking.clientEmail : undefined,
+    });
+  }
+
+  // 2. Send confirmation copy to Client (if they entered an email)
+  if (booking.clientEmail && booking.clientEmail.includes('@')) {
+    const clientHtml = `
+      <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
+        <h2 style="margin-top:0;">Your Nojozi Venue Quote — ${booking.bookingReference}</h2>
+        <p style="font-family:Arial,sans-serif;font-size:14px;">Hi ${booking.clientName}, thank you for requesting a quote with Nojozi Venue (18 Milner Drive, Kibler Park). Here is a summary of your estimate:</p>
+        <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
+        <p style="font-family:Arial,sans-serif;font-size:13px;color:#6b6257;margin-top:18px;">
+          To secure your date, please reply to this email or message our coordinator on WhatsApp (069 909 0089) with your reference <strong>${booking.bookingReference}</strong>.
+        </p>
+      </div>
+    `;
+    results.client = await sendSingleEmail({
+      to: booking.clientEmail,
+      subject: `Nojozi Venue Quote Confirmation (${booking.bookingReference}) — ${booking.eventDate}`,
+      html: clientHtml,
+      replyTo: ownerEmail.includes('@') ? ownerEmail : undefined,
+    });
+  }
+
+  const ownerOk = results.owner ? results.owner.ok : false;
+  const clientOk = results.client ? results.client.ok : true;
+
+  return {
+    emailSent: ownerOk && clientOk,
+    details: results,
+    emailError:
+      [
+        results.owner && !results.owner.ok ? `Owner (${results.owner.provider}): ${results.owner.error}` : '',
+        results.client && !results.client.ok ? `Client (${results.client.provider}): ${results.client.error}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ') || null,
+  };
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -124,7 +245,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).json({ ok: true });
+    return res.status(200).end();
   }
 
   if (req.method !== 'POST') {
@@ -154,6 +275,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const rawEstimated = Number(payload.estimatedTotal ?? payload.estimated_total ?? 0) || 0;
     const estimatedTotal =
       rawEstimated >= DAMAGE_DEPOSIT ? rawEstimated : rawEstimated + DAMAGE_DEPOSIT;
+    const subtotal = Math.max(0, estimatedTotal - DAMAGE_DEPOSIT);
+    const depositAmount = Math.round(estimatedTotal * 0.5);
 
     const selectedExtras =
       typeof payload.selectedExtras === 'string'
@@ -167,39 +290,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     ).trim();
 
     if (!clientName || !eventDate) {
-      return res.status(400).json({
-        error: 'Please enter your name and event date.',
-      });
+      return res.status(400).json({ error: 'Please enter your name and event date.' });
     }
 
-    const host =
-      process.env.MYSQL_HOST || process.env.DB_HOST || process.env.TIDB_HOST || '';
-    const port = Number(
-      process.env.MYSQL_PORT || process.env.DB_PORT || process.env.TIDB_PORT || 4000
-    );
-    const user =
-      process.env.MYSQL_USER || process.env.DB_USER || process.env.TIDB_USER || '';
-    const password =
-      process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || process.env.TIDB_PASSWORD || '';
-    const database =
-      process.env.MYSQL_DATABASE ||
-      process.env.DB_NAME ||
-      process.env.TIDB_DATABASE ||
-      'nojozi_venue';
-
-    if (!host || !user || !password) {
-      return res.status(500).json({
-        error: 'Database credentials are missing in Vercel environment variables.',
-      });
-    }
-
-    connection = await openTidbConnection({
-      host,
-      port,
-      user,
-      password,
-      database,
-    });
+    connection = await openTidbConnection();
 
     const [columnRows] = await (connection as any).execute('SHOW COLUMNS FROM bookings');
     const colList = Array.isArray(columnRows) ? columnRows : [];
@@ -233,11 +327,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!field || isNull || hasDefault || extra.includes('auto_increment')) continue;
       if (!(field in candidateValues) || candidateValues[field] === undefined || candidateValues[field] === null) {
         const colType = String(row.Type || row.type || '').toLowerCase();
-        if (colType.includes('int') || colType.includes('decimal') || colType.includes('float') || colType.includes('double')) {
-          candidateValues[field] = 0;
-        } else {
-          candidateValues[field] = '';
-        }
+        candidateValues[field] =
+          colType.includes('int') || colType.includes('decimal') || colType.includes('float') || colType.includes('double')
+            ? 0
+            : '';
       }
     }
 
@@ -253,36 +346,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     }
 
-    if (insertCols.length === 0) {
-      return res.status(500).json({
-        error: 'Bookings table has no matching columns.',
-      });
-    }
-
     const sql = `INSERT INTO bookings (${insertCols.join(', ')}) VALUES (${placeholders.join(', ')})`;
     const [result] = await (connection as any).execute(sql, params);
 
-    try {
-      await sendBookingEmailIfConfigured({
-        bookingReference,
-        clientName,
-        clientEmail,
-        clientPhone,
-        eventDate,
-        eventType,
-        guestCount,
-        estimatedTotal,
-        specialRequests,
-      });
-    } catch (emailErr) {
-      console.error('Booking email error:', emailErr);
-    }
+    const emailStatus = await dispatchBookingNotifications({
+      bookingReference,
+      clientName,
+      clientEmail,
+      clientPhone,
+      eventDate,
+      eventType,
+      guestCount,
+      subtotal,
+      estimatedTotal,
+      depositAmount,
+      specialRequests,
+    });
 
     return res.status(200).json({
       success: true,
       bookingReference,
       estimatedTotal,
       insertId: result?.insertId ?? null,
+      emailSent: emailStatus.emailSent,
+      emailError: emailStatus.emailError,
+      emailDetails: emailStatus.details,
     });
   } catch (error: any) {
     console.error('submit-booking error:', error);
