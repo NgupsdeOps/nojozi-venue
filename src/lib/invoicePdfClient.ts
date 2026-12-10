@@ -204,7 +204,7 @@ export function buildInvoicePdfDoc(data: InvoicePdfData): jsPDF {
   doc.text(
     fitText(
       doc,
-      `Bank: Capitec Bank   |   Acc No: 17 36 39 78 32   |   Name: Nojozi Food & Services`,
+      `Bank: Capitec Bank   |   Acc No: 18 64 37 71 41   |   Name: Nojozi Food & Services`,
       170
     ),
     20,

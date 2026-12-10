@@ -168,7 +168,7 @@ export function createInvoicePdfBuffer(data: Record<string, any>): any {
   );
   doc.setFont('helvetica', 'normal');
   doc.text(
-    `Bank: Capitec Bank   |   Account Number: 17 36 39 78 32   |   Account Name: Nojozi Food & Services`,
+    `Bank: Capitec Bank   |   Account Number: 18 64 37 71 41   |   Account Name: Nojozi Food & Services`,
     20,
     y + 29
   );
