@@ -200,6 +200,42 @@ async function generateInvoicePdf(params: {
   drawLine('Total Due Upfront (incl. Deposit)', `R ${params.totalUpfrontDue.toLocaleString()}`, true);
   drawLine('Balance Due on/before Event', `R ${params.balanceDue.toLocaleString()}`);
 
+y -= 14;
+  page.drawText('BANKING & PAYMENT DETAILS', {
+    x: 50,
+    y,
+    size: 11,
+    font: bold,
+    color: rgb(0.55, 0.38, 0.12),
+  });
+  y -= 18;
+  page.drawText('Bank: Capitec Bank  |  Account Holder: NOJOZI BOOKINGS', {
+    x: 50,
+    y,
+    size: 9.5,
+    font,
+    color: rgb(0.2, 0.17, 0.14),
+  });
+  y -= 16;
+  page.drawText('Account No: 18 64 37 71 41  |  Branch Code: 470010', {
+    x: 50,
+    y,
+    size: 9.5,
+    font: bold,
+    color: rgb(0.2, 0.17, 0.14),
+  });
+  y -= 16;
+  page.drawText(
+    `Payment Reference: ${params.bookingReference}  |  WhatsApp POP: 069 909 0089`,
+    {
+      x: 50,
+      y,
+      size: 9.5,
+      font,
+      color: rgb(0.2, 0.17, 0.14),
+    }
+  );
+
   const bytes = await pdfDoc.save();
   return Buffer.from(bytes);
 }
@@ -257,6 +293,14 @@ async function sendBookingEmails(params: {
     <p><strong>50% Deposit Due Now:</strong> R${params.totals.depositDueNow.toLocaleString()} (<strong>Total Upfront w/ Damage Deposit:</strong> R${params.totals.totalUpfrontDue.toLocaleString()})</p>
     <p><strong>Balance Due:</strong> R${params.totals.balanceDue.toLocaleString()}</p>
     <p><strong>Notes:</strong> ${params.specialRequests}</p>
+    <hr style="border:none;border-top:1px solid #e5dccb;margin:16px 0;" />
+    <h3>Banking &amp; Payment Details</h3>
+    <p><strong>Bank:</strong> Capitec Bank</p>
+    <p><strong>Account Holder:</strong> NOJOZI BOOKINGS</p>
+    <p><strong>Account Number:</strong> 18 64 37 71 41</p>
+    <p><strong>Branch Code:</strong> 470010</p>
+    <p><strong>Payment Reference:</strong> ${params.bookingReference}</p>
+    <p><strong>Proof of Payment (WhatsApp):</strong> 069 909 0089</p>
   `;
 
   const smtpEmail = process.env.SMTP_EMAIL;
