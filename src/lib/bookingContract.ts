@@ -36,6 +36,8 @@ export interface ExtraItemOption {
 
 export const VENUE_DETAILS = {
   name: 'Nojozi Venue',
+  companyName: 'Nojozi Food & Services',
+  address: '18 Milner Drive, Kibler Park, Johannesburg South, 2091',
   phoneDisplay: '069 909 0089',
   email: 'nojozirestaurant@gmail.com',
   maxGuests: 100,
@@ -44,7 +46,7 @@ export const VENUE_DETAILS = {
     bankName: 'Capitec Bank',
     accountType: 'Savings Account',
     accountHolder: 'NOJOZI BOOKINGS',
-    accountNumber: '17 36 39 78 32', // Update to your new account number if changing
+    accountNumber: '18 64 37 71 41',
     branchCode: '470010',
   },
 };
