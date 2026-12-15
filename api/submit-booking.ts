@@ -9,685 +9,425 @@ interface NodeBuffer extends Uint8Array {
   toString(encoding?: string): string;
 }
 declare const Buffer: {
-  from(data: Uint8Array): NodeBuffer;
+  from(data: Uint8Array | string, encoding?: string): NodeBuffer;
 };
 
 interface VercelRequest {
   method?: string;
-  body?: Record<string, any> | string;
+  body?: any;
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 interface VercelResponse {
   status: (code: number) => VercelResponse;
-  json: (data: Record<string, any>) => void;
-  setHeader: (name: string, value: string) => void;
-  end: () => void;
+  json: (payload: any) => void;
+  setHeader?: (key: string, value: string) => void;
 }
 
+const MAX_GUESTS = 100;
 const DAMAGE_DEPOSIT = 300;
 
-function parseBody(body: VercelRequest['body']): Record<string, any> {
-  if (!body) return {};
-  if (typeof body === 'string') {
-    try {
-      return JSON.parse(body);
-    } catch {
-      return {};
-    }
-  }
-  return body;
-}
+const PACKAGE_RATES: Record<
+  string,
+  { model: 'day_visit' | 'self_build' | 'fixed_package' | 'per_person'; rate: number }
+> = {
+  'Day Visit (Chill, Braai & Swim)': { model: 'day_visit', rate: 75 },
+  'Graduation Celebration': { model: 'self_build', rate: 0 },
+  'Weddings & Engagements': { model: 'self_build', rate: 0 },
+  'Corporate Conference & Team Building (30 Guests)': { model: 'fixed_package', rate: 4500 },
+  'Private Function (Includes Basic Catering)': { model: 'per_person', rate: 150 },
+};
 
-async function openTidbConnection(): Promise<mysql.Connection> {
-  const host =
-    process.env.MYSQL_HOST || process.env.DB_HOST || process.env.TIDB_HOST || '';
-  const port = Number(
-    process.env.MYSQL_PORT || process.env.DB_PORT || process.env.TIDB_PORT || 4000
-  );
-  const user =
-    process.env.MYSQL_USER || process.env.DB_USER || process.env.TIDB_USER || '';
-  const password =
-    process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD || process.env.TIDB_PASSWORD || '';
-  const database =
-    process.env.MYSQL_DATABASE ||
-    process.env.DB_NAME ||
-    process.env.TIDB_DATABASE ||
-    'nojozi_venue';
+const CATERING_RATES: Record<string, number> = {
+  'No Separate Catering Tier (Use Included Meal or Self-Cater)': 0,
+  'Tier 1: Essential Package': 150,
+  'Tier 2: Classic Event Package': 300,
+  'Tier 3: Executive Feast': 500,
+  'Tier 4: VIP Signature Banquet': 750,
+};
 
-  if (!host || !user || !password) {
-    throw new Error('Database credentials are missing in Vercel environment variables.');
-  }
+const DECOR_RATES: Record<string, number> = {
+  'No Decor Package': 0,
+  'Classic Pure (All White & Silver)': 400,
+  'Earthy Warmth (Terracotta & Cream)': 600,
+  'Botanical Harmony (Sage & White)': 650,
+  'Royal Elegance (Navy & Gold)': 750,
+  'Midnight Glamour (Black & Gold)': 900,
+};
 
-  const attempts: mysql.ConnectionOptions[] = [
-    { host, port, user, password, database, connectTimeout: 10000, ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: true } },
-    { host, port, user, password, database, connectTimeout: 10000, ssl: { rejectUnauthorized: false } },
-    { host, port, user, password, database, connectTimeout: 10000 },
-  ];
+const SOUND_RATES: Record<string, number> = {
+  'No Sound Equipment': 0,
+  'Full Standard Sound System': 4000,
+};
 
-  let lastError: any;
-  for (const opts of attempts) {
-    try {
-      return await mysql.createConnection(opts);
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError;
-}
+const EXTRA_RATES: Record<string, number> = {
+  'standard-chair': 15,
+  'tiffany-chair': 25,
+  'round-table': 65,
+  'trestle-table': 50,
+  'cocktail-table': 55,
+  'lounge-set': 250,
+  'accent-couch': 120,
+  'jumping-castle': 450,
+};
 
-async function generateInvoicePdfBuffer(booking: {
-  bookingReference: string;
-  clientName: string;
-  clientEmail: string;
-  clientPhone: string;
-  eventDate: string;
-  eventType: string;
-  guestCount: number;
-  subtotal: number;
-  estimatedTotal: number;
-  depositAmount: number;
-  balanceAmount: number;
-  specialRequests: string;
-}): Promise<NodeBuffer> {
-  const pdfDoc = await PDFDocument.create();
-  const page = pdfDoc.addPage([595.28, 841.89]); // A4
-  const { width, height } = page.getSize();
-
-  const serifBold = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
-  const sans = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const sansBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-  const dark = rgb(0.17, 0.15, 0.13);
-  const muted = rgb(0.42, 0.38, 0.34);
-  const gold = rgb(0.72, 0.53, 0.18);
-  const cream = rgb(0.98, 0.96, 0.94);
-  const line = rgb(0.88, 0.84, 0.78);
-
-  // Header Banner
-  page.drawRectangle({
-    x: 0,
-    y: height - 115,
-    width,
-    height: 115,
-    color: cream,
-  });
-
-  page.drawText('NOJOZI VENUE', {
-    x: 48,
-    y: height - 52,
-    size: 24,
-    font: serifBold,
-    color: dark,
-  });
-
-  page.drawText('18 Milner Drive, Kibler Park, Johannesburg South', {
-    x: 48,
-    y: height - 72,
-    size: 10,
-    font: sans,
-    color: muted,
-  });
-
-  page.drawText('Tel / WhatsApp: 069 909 0089  |  Email: nojozirestaurant@gmail.com', {
-    x: 48,
-    y: height - 88,
-    size: 10,
-    font: sans,
-    color: muted,
-  });
-
-  page.drawText('QUOTE & INVOICE', {
-    x: width - 195,
-    y: height - 52,
-    size: 15,
-    font: sansBold,
-    color: gold,
-  });
-
-  page.drawText(`Ref: ${booking.bookingReference}`, {
-    x: width - 195,
-    y: height - 72,
-    size: 10,
-    font: sansBold,
-    color: dark,
-  });
-
-  const issuedDate = new Date().toISOString().slice(0, 10);
-  page.drawText(`Issued: ${issuedDate}`, {
-    x: width - 195,
-    y: height - 88,
-    size: 10,
-    font: sans,
-    color: muted,
-  });
-
-  let y = height - 150;
-
-  // Client & Event Details
-  page.drawText('BILLED TO', { x: 48, y, size: 9, font: sansBold, color: gold });
-  page.drawText('EVENT DETAILS', { x: 315, y, size: 9, font: sansBold, color: gold });
-  y -= 18;
-
-  page.drawText(booking.clientName, { x: 48, y, size: 11, font: sansBold, color: dark });
-  page.drawText(`Event Date: ${booking.eventDate}`, { x: 315, y, size: 11, font: sansBold, color: dark });
-  y -= 16;
-
-  page.drawText(`Phone: ${booking.clientPhone || 'Not provided'}`, { x: 48, y, size: 10, font: sans, color: muted });
-  page.drawText(`Guests: ${booking.guestCount} guests`, { x: 315, y, size: 10, font: sans, color: muted });
-  y -= 16;
-
-  page.drawText(`Email: ${booking.clientEmail || 'Not provided'}`, { x: 48, y, size: 10, font: sans, color: muted });
-  page.drawText('Status: Pending Deposit Confirmation', { x: 315, y, size: 10, font: sans, color: muted });
-
-  y -= 34;
-
-  // Table Header
-  page.drawRectangle({
-    x: 48,
-    y: y - 6,
-    width: width - 96,
-    height: 24,
-    color: cream,
-  });
-  page.drawText('DESCRIPTION', { x: 56, y: y + 2, size: 9, font: sansBold, color: dark });
-  page.drawText('AMOUNT (ZAR)', { x: width - 140, y: y + 2, size: 9, font: sansBold, color: dark });
-
-  y -= 28;
-
-  // Row 1: Venue Package & Services
-  const packageLabel = booking.eventType.slice(0, 62);
-  page.drawText(packageLabel, { x: 56, y, size: 10.5, font: sans, color: dark });
-  page.drawText(`R ${booking.subtotal.toLocaleString()}`, {
-    x: width - 140,
-    y,
-    size: 10.5,
-    font: sans,
-    color: dark,
-  });
-
-  y -= 14;
-  page.drawLine({
-    start: { x: 48, y },
-    end: { x: width - 48, y },
-    thickness: 0.7,
-    color: line,
-  });
-
-  y -= 20;
-
-  // Row 2: Refundable Damage Deposit
-  page.drawText('Refundable Damage Deposit (Mandatory Venue Security)', {
-    x: 56,
-    y,
-    size: 10.5,
-    font: sans,
-    color: dark,
-  });
-  page.drawText(`R ${DAMAGE_DEPOSIT.toLocaleString()}`, {
-    x: width - 140,
-    y,
-    size: 10.5,
-    font: sans,
-    color: dark,
-  });
-
-  y -= 14;
-  page.drawLine({
-    start: { x: 48, y },
-    end: { x: width - 48, y },
-    thickness: 1,
-    color: dark,
-  });
-
-  y -= 26;
-
-  // Totals Section
-  page.drawText('FULL TOTAL AMOUNT (INCL. R300 DAMAGE DEPOSIT):', {
-    x: 165,
-    y,
-    size: 10.5,
-    font: sansBold,
-    color: dark,
-  });
-  page.drawText(`R ${booking.estimatedTotal.toLocaleString()}`, {
-    x: width - 140,
-    y,
-    size: 12,
-    font: sansBold,
-    color: dark,
-  });
-
-  y -= 22;
-  page.drawText('50% Deposit Required to Secure Date:', {
-    x: 230,
-    y,
-    size: 10,
-    font: sansBold,
-    color: gold,
-  });
-  page.drawText(`R ${booking.depositAmount.toLocaleString()}`, {
-    x: width - 140,
-    y,
-    size: 10.5,
-    font: sansBold,
-    color: gold,
-  });
-
-  y -= 20;
-  page.drawText('Remaining 50% Balance (Due Prior to Event):', {
-    x: 205,
-    y,
-    size: 10,
-    font: sans,
-    color: muted,
-  });
-  page.drawText(`R ${booking.balanceAmount.toLocaleString()}`, {
-    x: width - 140,
-    y,
-    size: 10,
-    font: sans,
-    color: muted,
-  });
-
-  if (booking.specialRequests) {
-    y -= 36;
-    page.drawText('CLIENT NOTES & SPECIAL REQUESTS', {
-      x: 48,
-      y,
-      size: 9,
-      font: sansBold,
-      color: gold,
-    });
-    y -= 16;
-    page.drawText(booking.specialRequests.slice(0, 95), {
-      x: 48,
-      y,
-      size: 10,
-      font: sans,
-      color: dark,
-    });
-  }
-
-  // Footer Terms
-  page.drawLine({
-    start: { x: 48, y: 95 },
-    end: { x: width - 48, y: 95 },
-    thickness: 0.7,
-    color: line,
-  });
-  page.drawText(
-    'Please quote your booking reference on all payments and WhatsApp correspondence.',
-    { x: 48, y: 78, size: 9, font: sans, color: muted }
-  );
-  page.drawText(
-    'The R300 damage deposit is refunded after post-event inspection confirms no venue damage.',
-    { x: 48, y: 64, size: 9, font: sans, color: muted }
+function computeServerTotals(payload: any) {
+  const guests = Math.max(
+    1,
+    Math.min(MAX_GUESTS, Math.floor(Number(payload.guestCount) || 1))
   );
 
-  const pdfBytes = await pdfDoc.save();
-  return Buffer.from(pdfBytes);
-}
-
-async function sendSingleEmail(params: {
-  to: string;
-  subject: string;
-  html: string;
-  replyTo?: string;
-  attachmentFilename?: string;
-  attachmentBuffer?: ReturnType<typeof Buffer.from>;
-}): Promise<{ ok: boolean; provider?: string; error?: string }> {
-  const smtpUser = (process.env.SMTP_EMAIL || process.env.EMAIL_USER || '').trim();
-  const smtpPass = (process.env.SMTP_APP_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
-
-  const attachments =
-    params.attachmentFilename && params.attachmentBuffer
-      ? [
-          {
-            filename: params.attachmentFilename,
-            content: params.attachmentBuffer,
-            contentType: 'application/pdf',
-          },
-        ]
-      : undefined;
-
-  if (smtpUser && smtpPass) {
-    try {
-      const transporter = nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 465,
-        secure: true,
-        auth: {
-          user: smtpUser,
-          pass: smtpPass,
-        },
-      });
-
-      await transporter.sendMail({
-        from: `"Nojozi Venue" <${smtpUser}>`,
-        to: params.to,
-        replyTo: params.replyTo || smtpUser,
-        subject: params.subject,
-        html: params.html,
-        attachments,
-      });
-
-      return { ok: true, provider: 'smtp' };
-    } catch (smtpErr: any) {
-      console.error(`SMTP failed for ${params.to}:`, smtpErr?.message || smtpErr);
-      if (!process.env.RESEND_API_KEY) {
-        return { ok: false, provider: 'smtp', error: smtpErr?.message || 'SMTP send failed' };
-      }
-    }
+  const pkg = PACKAGE_RATES[payload.eventType] || PACKAGE_RATES['Day Visit (Chill, Braai & Swim)'];
+  let venueCost = 0;
+  if (pkg.model === 'fixed_package') {
+    venueCost = pkg.rate;
+  } else if (pkg.model === 'per_person' || pkg.model === 'day_visit') {
+    venueCost = pkg.rate * guests;
   }
 
-  const resendKey = (process.env.RESEND_API_KEY || '').trim();
-  if (resendKey) {
-    try {
-      const fromEmail = (
-        process.env.RESEND_FROM_EMAIL || 'Nojozi Venue <onboarding@resend.dev>'
-      ).trim();
+  const tierRate = CATERING_RATES[payload.cateringTier] ?? 0;
+  const cateringCost = tierRate > 0 ? tierRate * guests : 0;
+  const decorCost = DECOR_RATES[payload.decorTheme] ?? 0;
+  const soundCost = SOUND_RATES[payload.soundPackage] ?? 0;
 
-      const resendAttachments =
-        params.attachmentFilename && params.attachmentBuffer
-          ? [
-              {
-                filename: params.attachmentFilename,
-                content: params.attachmentBuffer.toString('base64'),
-              },
-            ]
-          : undefined;
+  const extrasMap = payload.extrasQuantities && typeof payload.extrasQuantities === 'object'
+    ? payload.extrasQuantities
+    : {};
+  const extrasCost = Object.entries(extrasMap).reduce((acc, [id, qty]) => {
+    const unitPrice = EXTRA_RATES[id] ?? 0;
+    const count = Math.max(0, Math.floor(Number(qty) || 0));
+    return acc + unitPrice * count;
+  }, 0);
 
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [params.to],
-          reply_to: params.replyTo || undefined,
-          subject: params.subject,
-          html: params.html,
-          attachments: resendAttachments,
-        }),
-      });
-
-      if (!resp.ok) {
-        const errText = await resp.text();
-        return { ok: false, provider: 'resend', error: errText };
-      }
-
-      return { ok: true, provider: 'resend' };
-    } catch (resendErr: any) {
-      return {
-        ok: false,
-        provider: 'resend',
-        error: resendErr?.message || 'Resend request failed',
-      };
-    }
-  }
-
-  return { ok: false, error: 'Neither SMTP_EMAIL/SMTP_APP_PASSWORD nor RESEND_API_KEY is configured.' };
-}
-
-async function dispatchBookingNotifications(booking: {
-  bookingReference: string;
-  clientName: string;
-  clientEmail: string;
-  clientPhone: string;
-  eventDate: string;
-  eventType: string;
-  guestCount: number;
-  subtotal: number;
-  estimatedTotal: number;
-  depositAmount: number;
-  balanceAmount: number;
-  specialRequests: string;
-}) {
-  const configuredOwners = (process.env.BOOKING_NOTIFY_EMAIL || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter((e) => e.includes('@'));
-
-  const ownerRecipients = Array.from(
-    new Set([
-      ...configuredOwners,
-      'madixstudio@gmail.com',
-      'nojozirestaurant@gmail.com',
-    ])
-  );
-
-  let pdfBuffer: ReturnType<typeof Buffer.from> | undefined;
-  const pdfFilename = `Nojozi-Venue-Invoice-${booking.bookingReference}.pdf`;
-
-  try {
-    pdfBuffer = await generateInvoicePdfBuffer(booking);
-  } catch (pdfErr: any) {
-    console.error('Invoice PDF generation error:', pdfErr?.message || pdfErr);
-  }
-
-  const summaryRows = `
-    <tr><td style="padding:6px 0;color:#6b6257;">Reference:</td><td style="padding:6px 0;font-weight:bold;">${booking.bookingReference}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Client Name:</td><td style="padding:6px 0;">${booking.clientName}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Phone / WhatsApp:</td><td style="padding:6px 0;">${booking.clientPhone || 'Not provided'}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Client Email:</td><td style="padding:6px 0;">${booking.clientEmail || 'Not provided'}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Event Date:</td><td style="padding:6px 0;">${booking.eventDate}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Package / Event:</td><td style="padding:6px 0;">${booking.eventType}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Guests:</td><td style="padding:6px 0;">${booking.guestCount}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Services Subtotal:</td><td style="padding:6px 0;">R ${booking.subtotal.toLocaleString()}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Refundable Damage Deposit:</td><td style="padding:6px 0;">R ${DAMAGE_DEPOSIT.toLocaleString()}</td></tr>
-    <tr><td style="padding:8px 0;border-top:1px solid #e5dccb;font-weight:bold;">Full Total Amount:</td><td style="padding:8px 0;border-top:1px solid #e5dccb;font-weight:bold;font-size:16px;">R ${booking.estimatedTotal.toLocaleString()}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">50% Deposit Required:</td><td style="padding:6px 0;">R ${booking.depositAmount.toLocaleString()}</td></tr>
-    <tr><td style="padding:6px 0;color:#6b6257;">Notes / Requests:</td><td style="padding:6px 0;">${booking.specialRequests || 'None'}</td></tr>
-  `;
-
-  const results: Record<string, any> = {};
-
-  const ownerHtml = `
-    <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
-      <h2 style="margin-top:0;">New Venue Quote Request — ${booking.bookingReference}</h2>
-      <p style="font-family:Arial,sans-serif;font-size:14px;">A new booking quote has been logged into your Nojozi Venue admin dashboard. The official PDF quote/invoice is attached.</p>
-      <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
-    </div>
-  `;
-
-  for (const recipient of ownerRecipients) {
-    results[recipient] = await sendSingleEmail({
-      to: recipient,
-      subject: `New Booking Quote (${booking.bookingReference}) — ${booking.clientName} on ${booking.eventDate}`,
-      html: ownerHtml,
-      replyTo: booking.clientEmail.includes('@') ? booking.clientEmail : undefined,
-      attachmentFilename: pdfBuffer ? pdfFilename : undefined,
-      attachmentBuffer: pdfBuffer,
-    });
-  }
-
-  const cleanClientEmail = booking.clientEmail.trim().toLowerCase();
-  if (cleanClientEmail && cleanClientEmail.includes('@') && !ownerRecipients.includes(cleanClientEmail)) {
-    const clientHtml = `
-      <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:24px;background:#faf6f0;border:1px solid #e5dccb;color:#2b2620;">
-        <h2 style="margin-top:0;">Your Nojozi Venue Quote — ${booking.bookingReference}</h2>
-        <p style="font-family:Arial,sans-serif;font-size:14px;">Hi ${booking.clientName}, thank you for requesting a quote with Nojozi Venue (18 Milner Drive, Kibler Park). Please find your official quote/invoice PDF attached, along with a summary below:</p>
-        <table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;">${summaryRows}</table>
-        <p style="font-family:Arial,sans-serif;font-size:13px;color:#6b6257;margin-top:18px;">
-          To secure your date, please reply to this email or message our coordinator on WhatsApp (069 909 0089) with your reference <strong>${booking.bookingReference}</strong>.
-        </p>
-      </div>
-    `;
-    results.client = await sendSingleEmail({
-      to: cleanClientEmail,
-      subject: `Nojozi Venue Quote & Invoice (${booking.bookingReference}) — ${booking.eventDate}`,
-      html: clientHtml,
-      replyTo: 'nojozirestaurant@gmail.com',
-      attachmentFilename: pdfBuffer ? pdfFilename : undefined,
-      attachmentBuffer: pdfBuffer,
-    });
-  }
-
-  const failedEntries = Object.entries(results).filter(([, r]) => !r.ok);
+  const estimatedTotal = venueCost + cateringCost + decorCost + soundCost + extrasCost;
+  const depositDueNow = Math.round(estimatedTotal * 0.5);
+  const balanceDue = Math.max(0, estimatedTotal - depositDueNow);
+  const totalUpfrontDue = depositDueNow + DAMAGE_DEPOSIT;
+  const fullTotalAmount = estimatedTotal + DAMAGE_DEPOSIT;
 
   return {
-    emailSent: failedEntries.length === 0,
-    pdfAttached: Boolean(pdfBuffer),
-    details: results,
-    emailError:
-      failedEntries
-        .map(([target, r]) => `${target} (${r.provider}): ${r.error}`)
-        .join(' | ') || null,
+    guests,
+    venueCost,
+    cateringCost,
+    decorCost,
+    soundCost,
+    extrasCost,
+    estimatedTotal,
+    damageDeposit: DAMAGE_DEPOSIT,
+    fullTotalAmount,
+    depositDueNow,
+    balanceDue,
+    totalUpfrontDue,
   };
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+async function generateInvoicePdf(params: {
+  bookingReference: string;
+  clientName: string;
+  clientEmail: string;
+  clientPhone: string;
+  eventType: string;
+  eventDate: string;
+  guests: number;
+  cateringTier: string;
+  cateringNotes: string;
+  decorTheme: string;
+  soundPackage: string;
+  venueCost: number;
+  cateringCost: number;
+  decorCost: number;
+  soundCost: number;
+  extrasCost: number;
+  estimatedTotal: number;
+  damageDeposit: number;
+  fullTotalAmount: number;
+  depositDueNow: number;
+  totalUpfrontDue: number;
+  balanceDue: number;
+}): Promise<NodeBuffer> {
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595, 842]);
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+  let y = 790;
+  const drawLine = (label: string, value: string, isBold = false) => {
+    page.drawText(label, { x: 50, y, size: 10.5, font: isBold ? bold : font, color: rgb(0.2, 0.17, 0.14) });
+    page.drawText(value, { x: 380, y, size: 10.5, font: isBold ? bold : font, color: rgb(0.2, 0.17, 0.14) });
+    y -= 20;
+  };
+
+  page.drawText('NOJOZI VENUE — OFFICIAL QUOTE & INVOICE', {
+    x: 50,
+    y,
+    size: 16,
+    font: bold,
+    color: rgb(0.55, 0.38, 0.12),
+  });
+  y -= 26;
+  page.drawText(`Reference: ${params.bookingReference}   |   Date: ${new Date().toLocaleDateString('en-ZA')}`, {
+    x: 50,
+    y,
+    size: 10,
+    font,
+    color: rgb(0.4, 0.36, 0.32),
+  });
+  y -= 28;
+
+  page.drawText(`Client: ${params.clientName} (${params.clientPhone} | ${params.clientEmail})`, { x: 50, y, size: 10, font });
+  y -= 18;
+  page.drawText(`Event: ${params.eventType} on ${params.eventDate} (${params.guests} guests)`, { x: 50, y, size: 10, font });
+  y -= 18;
+  page.drawText(`Catering: ${params.cateringTier}`, { x: 50, y, size: 10, font });
+  y -= 18;
+  if (params.cateringNotes) {
+    page.drawText(`Meal / Catering Notes: ${params.cateringNotes.slice(0, 95)}`, { x: 50, y, size: 9.5, font });
+    y -= 20;
+  } else {
+    y -= 8;
   }
 
+  drawLine('Venue / Package Cost', `R ${params.venueCost.toLocaleString()}`);
+  drawLine('Catering Tier Cost', `R ${params.cateringCost.toLocaleString()}`);
+  drawLine(`Decor (${params.decorTheme})`, `R ${params.decorCost.toLocaleString()}`);
+  drawLine(`Sound (${params.soundPackage})`, `R ${params.soundCost.toLocaleString()}`);
+  drawLine('Furniture & Extras', `R ${params.extrasCost.toLocaleString()}`);
+  drawLine('Event & Services Subtotal', `R ${params.estimatedTotal.toLocaleString()}`, true);
+  drawLine('Refundable Damage Deposit', `R ${params.damageDeposit.toLocaleString()}`);
+  drawLine('Full Total Amount', `R ${params.fullTotalAmount.toLocaleString()}`, true);
+  y -= 8;
+  drawLine('50% Non-Refundable Deposit', `R ${params.depositDueNow.toLocaleString()}`, true);
+  drawLine('Total Due Upfront (incl. Deposit)', `R ${params.totalUpfrontDue.toLocaleString()}`, true);
+  drawLine('Balance Due on/before Event', `R ${params.balanceDue.toLocaleString()}`);
+
+  const bytes = await pdfDoc.save();
+  return Buffer.from(bytes);
+}
+
+async function getDbConnection(): Promise<any> {
+  const host = process.env.TIDB_HOST || process.env.MYSQL_HOST || process.env.DB_HOST;
+  const user = process.env.TIDB_USER || process.env.MYSQL_USER || process.env.DB_USER;
+  const password = process.env.TIDB_PASSWORD || process.env.MYSQL_PASSWORD || process.env.DB_PASSWORD;
+  const database = process.env.TIDB_DATABASE || process.env.MYSQL_DATABASE || 'nojozi_venue';
+  const port = Number(process.env.TIDB_PORT || process.env.MYSQL_PORT || 4000);
+
+  return mysql.createConnection({
+    host,
+    user,
+    password,
+    database,
+    port,
+    ssl: { rejectUnauthorized: true },
+  });
+}
+
+async function sendBookingEmails(params: {
+  bookingReference: string;
+  clientName: string;
+  clientEmail: string;
+  clientPhone: string;
+  eventType: string;
+  eventDate: string;
+  guests: number;
+  cateringTier: string;
+  cateringNotes: string;
+  decorTheme: string;
+  soundPackage: string;
+  specialRequests: string;
+  totals: ReturnType<typeof computeServerTotals>;
+  pdfBuffer: NodeBuffer;
+}) {
+  const filename = `Nojozi-Venue-Invoice-${params.bookingReference}.pdf`;
+  const ownerNotify = process.env.BOOKING_NOTIFY_EMAIL || 'nojozirestaurant@gmail.com';
+  const recipients = Array.from(
+    new Set([ownerNotify, 'madixstudio@gmail.com'].filter(Boolean))
+  );
+
+  const htmlSummary = `
+    <h2>Nojozi Venue Booking — ${params.bookingReference}</h2>
+    <p><strong>Client:</strong> ${params.clientName} (${params.clientPhone}, ${params.clientEmail})</p>
+    <p><strong>Event Type:</strong> ${params.eventType}</p>
+    <p><strong>Event Date:</strong> ${params.eventDate} | <strong>Guests:</strong> ${params.guests}</p>
+    <p><strong>Catering Tier:</strong> ${params.cateringTier}</p>
+    ${params.cateringNotes ? `<p><strong>Meal / Catering Notes:</strong> ${params.cateringNotes}</p>` : ''}
+    <p><strong>Decor:</strong> ${params.decorTheme} | <strong>Sound:</strong> ${params.soundPackage}</p>
+    <p><strong>Event &amp; Services Subtotal:</strong> R${params.totals.estimatedTotal.toLocaleString()}</p>
+    <p><strong>Refundable Damage Deposit:</strong> R${params.totals.damageDeposit.toLocaleString()}</p>
+    <p><strong>Full Total Amount:</strong> R${params.totals.fullTotalAmount.toLocaleString()}</p>
+    <p><strong>50% Deposit Due Now:</strong> R${params.totals.depositDueNow.toLocaleString()} (<strong>Total Upfront w/ Damage Deposit:</strong> R${params.totals.totalUpfrontDue.toLocaleString()})</p>
+    <p><strong>Balance Due:</strong> R${params.totals.balanceDue.toLocaleString()}</p>
+    <p><strong>Notes:</strong> ${params.specialRequests}</p>
+  `;
+
+  const smtpEmail = process.env.SMTP_EMAIL;
+  const smtpPassword = process.env.SMTP_APP_PASSWORD;
+
+  if (smtpEmail && smtpPassword) {
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: smtpEmail, pass: smtpPassword },
+    });
+
+    await transporter.sendMail({
+      from: `"Nojozi Venue" <${smtpEmail}>`,
+      to: recipients.join(', '),
+      subject: `New Booking ${params.bookingReference} — ${params.clientName} (${params.eventDate})`,
+      html: htmlSummary,
+      attachments: [{ filename, content: params.pdfBuffer, contentType: 'application/pdf' }],
+    });
+
+    if (params.clientEmail) {
+      await transporter.sendMail({
+        from: `"Nojozi Venue" <${smtpEmail}>`,
+        to: params.clientEmail,
+        subject: `Your Nojozi Venue Quote & Invoice (${params.bookingReference})`,
+        html: htmlSummary,
+        attachments: [{ filename, content: params.pdfBuffer, contentType: 'application/pdf' }],
+      });
+    }
+    return;
+  }
+
+  const resendKey = process.env.RESEND_API_KEY;
+  if (resendKey) {
+    const fromAddr = process.env.RESEND_FROM || 'bookings@nojozivenue.com';
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddr,
+        to: [...recipients, ...(params.clientEmail ? [params.clientEmail] : [])],
+        subject: `Nojozi Venue Booking & Invoice — ${params.bookingReference}`,
+        html: htmlSummary,
+        attachments: [
+          {
+            filename,
+            content: params.pdfBuffer.toString('base64'),
+          },
+        ],
+      }),
+    });
+  }
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  let connection: mysql.Connection | null = null;
-
   try {
-    const payload = parseBody(req.body);
-
-    const clientName = String(payload.clientName ?? payload.client_name ?? '').trim();
-    const clientEmail = String(payload.clientEmail ?? payload.client_email ?? '').trim();
-    const clientPhone = String(payload.clientPhone ?? payload.client_phone ?? '').trim();
-    const eventDate = String(payload.eventDate ?? payload.event_date ?? '').trim();
-    const eventType = String(
-      payload.eventType ?? payload.event_type ?? payload.eventPackageLabel ?? 'Event Booking'
-    ).trim();
-    const guestCount = Math.max(1, Number(payload.guestCount ?? payload.guest_count ?? 1) || 1);
-    const specialRequests = String(
-      payload.specialRequests ?? payload.special_requests ?? ''
-    ).trim();
-    const cateringNotes = String(
-      payload.cateringNotes ?? payload.catering_notes ?? ''
-    ).trim();
-
-    const rawEstimated = Number(payload.estimatedTotal ?? payload.estimated_total ?? 0) || 0;
-    const estimatedTotal =
-      rawEstimated >= DAMAGE_DEPOSIT ? rawEstimated : rawEstimated + DAMAGE_DEPOSIT;
-    const subtotal = Math.max(0, estimatedTotal - DAMAGE_DEPOSIT);
-    const depositAmount = Math.round(estimatedTotal * 0.5);
-    const balanceAmount = estimatedTotal - depositAmount;
-
-    const selectedExtras =
-      typeof payload.selectedExtras === 'string'
-        ? payload.selectedExtras
-        : JSON.stringify(payload.selectedExtras ?? payload.selected_extras ?? []);
-
-    const bookingReference = String(
-      payload.bookingReference ??
-        payload.booking_reference ??
-        `NJZ-${Date.now().toString().slice(-6)}`
-    ).trim();
-
-    if (!clientName || !eventDate) {
-      return res.status(400).json({ error: 'Please enter your name and event date.' });
-    }
-
-    connection = await openTidbConnection();
-
-    const [columnRows] = await (connection as any).execute('SHOW COLUMNS FROM bookings');
-    const colList = Array.isArray(columnRows) ? columnRows : [];
-    const existingCols = new Set<string>(
-      colList.map((row: any) => String(row.Field || row.field || ''))
-    );
-
-    const candidateValues: Record<string, any> = {
-      booking_reference: bookingReference,
-      client_name: clientName,
-      client_email: clientEmail,
-      client_phone: clientPhone,
-      event_date: eventDate,
-      event_type: eventType,
-      event_package: eventType,
-      guest_count: guestCount,
-      estimated_total: estimatedTotal,
-      total_amount: estimatedTotal,
-      selected_extras: selectedExtras,
-      special_requests: specialRequests,
-      catering_notes: cateringNotes,
-      status: 'pending',
-      payment_status: 'unpaid',
-    };
-
-    for (const row of colList) {
-      const field = String(row.Field || row.field || '');
-      const isNull = String(row.Null || row.null || '').toUpperCase() === 'YES';
-      const hasDefault = row.Default !== null && row.Default !== undefined;
-      const extra = String(row.Extra || row.extra || '').toLowerCase();
-      if (!field || isNull || hasDefault || extra.includes('auto_increment')) continue;
-      if (!(field in candidateValues) || candidateValues[field] === undefined || candidateValues[field] === null) {
-        const colType = String(row.Type || row.type || '').toLowerCase();
-        candidateValues[field] =
-          colType.includes('int') || colType.includes('decimal') || colType.includes('float') || colType.includes('double')
-            ? 0
-            : '';
-      }
-    }
-
-    const insertCols: string[] = [];
-    const placeholders: string[] = [];
-    const params: any[] = [];
-
-    for (const [col, val] of Object.entries(candidateValues)) {
-      if (existingCols.has(col)) {
-        insertCols.push(col);
-        placeholders.push('?');
-        params.push(val);
-      }
-    }
-
-    const sql = `INSERT INTO bookings (${insertCols.join(', ')}) VALUES (${placeholders.join(', ')})`;
-    const [result] = await (connection as any).execute(sql, params);
-
-    const emailStatus = await dispatchBookingNotifications({
-      bookingReference,
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    const {
       clientName,
       clientEmail,
       clientPhone,
-      eventDate,
       eventType,
+      eventDate,
       guestCount,
-      subtotal,
-      estimatedTotal,
-      depositAmount,
-      balanceAmount,
+      cateringTier,
+      cateringNotes = '',
+      decorTheme,
+      soundPackage,
       specialRequests,
+    } = body;
+
+    if (!clientName || !clientEmail || !clientPhone || !eventType || !eventDate) {
+      return res.status(400).json({ error: 'Missing required booking fields.' });
+    }
+
+    if (Number(guestCount) > MAX_GUESTS) {
+      return res.status(400).json({ error: `Maximum venue capacity is ${MAX_GUESTS} guests.` });
+    }
+
+    const totals = computeServerTotals(body);
+    const bookingReference = `NJZ-${Date.now().toString().slice(-6)}`;
+
+    const conn = await getDbConnection();
+    try {
+      await conn.query(
+        `INSERT INTO bookings (
+          booking_reference, client_name, client_email, client_phone,
+          event_type, event_date, guest_count, catering_tier, catering_notes,
+          decor_theme, sound_package, special_requests,
+          estimated_total, deposit_due_now, balance_due, status, payment_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'unpaid')`,
+        [
+          bookingReference,
+          String(clientName).trim(),
+          String(clientEmail).trim(),
+          String(clientPhone).trim(),
+          String(eventType).trim(),
+          String(eventDate).slice(0, 10),
+          totals.guests,
+          String(cateringTier || 'No Separate Catering Tier (Use Included Meal or Self-Cater)'),
+          String(cateringNotes || ''),
+          String(decorTheme || 'No Decor Package'),
+          String(soundPackage || 'No Sound Equipment'),
+          String(specialRequests || ''),
+          totals.estimatedTotal,
+          totals.depositDueNow,
+          totals.balanceDue,
+        ]
+      );
+    } finally {
+      await conn.end();
+    }
+
+    const pdfBuffer = await generateInvoicePdf({
+      bookingReference,
+      clientName: String(clientName).trim(),
+      clientEmail: String(clientEmail).trim(),
+      clientPhone: String(clientPhone).trim(),
+      eventType: String(eventType).trim(),
+      eventDate: String(eventDate).slice(0, 10),
+      guests: totals.guests,
+      cateringTier: String(cateringTier || 'No Separate Catering Tier (Use Included Meal or Self-Cater)'),
+      cateringNotes: String(cateringNotes || ''),
+      decorTheme: String(decorTheme || 'No Decor Package'),
+      soundPackage: String(soundPackage || 'No Sound Equipment'),
+      venueCost: totals.venueCost,
+      cateringCost: totals.cateringCost,
+      decorCost: totals.decorCost,
+      soundCost: totals.soundCost,
+      extrasCost: totals.extrasCost,
+      estimatedTotal: totals.estimatedTotal,
+      damageDeposit: totals.damageDeposit,
+      fullTotalAmount: totals.fullTotalAmount,
+      depositDueNow: totals.depositDueNow,
+      totalUpfrontDue: totals.totalUpfrontDue,
+      balanceDue: totals.balanceDue,
+    });
+
+    await sendBookingEmails({
+      bookingReference,
+      clientName: String(clientName).trim(),
+      clientEmail: String(clientEmail).trim(),
+      clientPhone: String(clientPhone).trim(),
+      eventType: String(eventType).trim(),
+      eventDate: String(eventDate).slice(0, 10),
+      guests: totals.guests,
+      cateringTier: String(cateringTier || 'No Separate Catering Tier (Use Included Meal or Self-Cater)'),
+      cateringNotes: String(cateringNotes || ''),
+      decorTheme: String(decorTheme || 'No Decor Package'),
+      soundPackage: String(soundPackage || 'No Sound Equipment'),
+      specialRequests: String(specialRequests || ''),
+      totals,
+      pdfBuffer,
     });
 
     return res.status(200).json({
       success: true,
       bookingReference,
-      estimatedTotal,
-      insertId: result?.insertId ?? null,
-      emailSent: emailStatus.emailSent,
-      pdfAttached: emailStatus.pdfAttached,
-      emailError: emailStatus.emailError,
-      emailDetails: emailStatus.details,
+      totals,
     });
-  } catch (error: any) {
-    console.error('submit-booking error:', error);
-    return res.status(500).json({
-      error: error?.sqlMessage || error?.message || 'Failed to submit booking.',
-      code: error?.code || null,
-    });
-  } finally {
-    if (connection) {
-      try {
-        await connection.end();
-      } catch {
-        // ignore close errors
-      }
-    }
+  } catch (err: any) {
+    console.error('submit-booking error:', err);
+    return res.status(500).json({ error: err?.message || 'Internal server error' });
   }
 }

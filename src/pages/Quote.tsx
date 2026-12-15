@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Phone, Mail, Send } from 'lucide-react';
+import { Phone, Mail, Send, Sparkles, CheckCircle2 } from 'lucide-react';
 import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
 import type { BookedSlot } from '../components/AvailabilityCalendar';
 import {
@@ -16,14 +16,15 @@ import {
 import { downloadInvoicePdf } from '../lib/invoicePdfClient';
 import { usePageMeta } from '../lib/usePageMeta';
 
-export function Quote() {
+const PACKAGE_INCLUDED_SIDES = ['Potato Salad', 'Greek Salad', 'Chakalaka'] as const;
 
-usePageMeta({
-  title: 'Build an Instant Event Quote | Nojozi Venue Johannesburg South',
-  description:
-    'Calculate an instant venue hire estimate, select your event date, and reserve Nojozi Venue in Kibler Park online.',
-  canonicalPath: '/quote',
-});
+export function Quote() {
+  usePageMeta({
+    title: 'Build an Instant Event Quote | Nojozi Venue Johannesburg South',
+    description:
+      'Calculate an instant venue hire estimate, select your event date, and reserve Nojozi Venue in Kibler Park online.',
+    canonicalPath: '/quote',
+  });
 
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
@@ -31,13 +32,31 @@ usePageMeta({
   const [eventPackageLabel, setEventPackageLabel] = useState(EVENT_PACKAGES[0].label);
   const [eventDate, setEventDate] = useState('');
   const [guestCount, setGuestCount] = useState<number>(30);
+
+  // For packages that include a set meal (e.g., Corporate Conference & Team Building: 2 sides)
+  const [includedSides, setIncludedSides] = useState<string[]>(['Potato Salad', 'Chakalaka']);
+
+  // For clients who want full/dedicated catering tiers ("real catering")
   const [cateringTitle, setCateringTitle] = useState(CATERING_OPTIONS[0].title);
   const [cateringNotes, setCateringNotes] = useState('');
+
   const [decorLabel, setDecorLabel] = useState(DECOR_OPTIONS[0].label);
   const [soundLabel, setSoundLabel] = useState(SOUND_OPTIONS[0].label);
   const [extrasQuantities, setExtrasQuantities] = useState<Record<string, number>>({});
   const [specialRequests, setSpecialRequests] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+
+  // Optional specials/announcements banner (can also be fetched from an API/config)
+  const [promoNotice] = useState<{
+    active: boolean;
+    title: string;
+    detail: string;
+  }>({
+    active: true,
+    title: 'Seasonal Specials & Event Notices',
+    detail:
+      'Ask our team about current seasonal packages, weekday/off-peak specials, and group bundle discounts when confirming your quote.',
+  });
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -48,6 +67,31 @@ usePageMeta({
     () => EVENT_PACKAGES.find((p) => p.label === eventPackageLabel) || EVENT_PACKAGES[0],
     [eventPackageLabel]
   );
+  const selectedPackageInclusions = (
+    selectedPackageObj as typeof selectedPackageObj & { inclusions?: string[] }
+  ).inclusions;
+
+  // Default guest count for the 30-pax corporate/team-building package.
+  const handlePackageChange = (nextLabel: string) => {
+    setEventPackageLabel(nextLabel);
+    const pkg = EVENT_PACKAGES.find((p) => p.label === nextLabel);
+    if (pkg?.id === 'corporate-team-build') {
+      setGuestCount(30);
+    }
+  };
+
+  const toggleIncludedSide = (side: string) => {
+    setIncludedSides((prev) => {
+      if (prev.includes(side)) {
+        return prev.filter((item) => item !== side);
+      }
+      if (prev.length >= 2) {
+        // Replace oldest selected side so the client always has up to 2 sides
+        return [prev[1], side];
+      }
+      return [...prev, side];
+    });
+  };
 
   const [bookedSlots, setBookedSlots] = useState<BookedSlot[]>([]);
 
@@ -90,14 +134,27 @@ usePageMeta({
     setExtrasQuantities((prev) => ({ ...prev, [id]: num }));
   };
 
+  const formattedCateringNotes = useMemo(() => {
+    const parts: string[] = [];
+    if (selectedPackageObj.id === 'corporate-team-build') {
+      parts.push(
+        `Included Braai Meal (30 pax): Wors, Chuck, Pap + 2 Sides (${includedSides.join(', ') || 'None selected'})`
+      );
+    }
+    if (cateringNotes.trim()) {
+      parts.push(cateringNotes.trim());
+    }
+    return parts.join(' | ');
+  }, [selectedPackageObj.id, includedSides, cateringNotes]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (isSelectedDateBooked) {
-  setErrorMsg('That date is already booked. Please select an available date on the calendar.');
-  return;
-}
+      setErrorMsg('That date is already booked. Please select an available date on the calendar.');
+      return;
+    }
 
     if (
       !clientName.trim() ||
@@ -135,7 +192,7 @@ usePageMeta({
           eventDate,
           guestCount: Number(guestCount),
           cateringTier: cateringTitle,
-          cateringNotes: cateringNotes.trim(),
+          cateringNotes: formattedCateringNotes,
           decorTheme: decorLabel,
           soundPackage: soundLabel,
           extrasQuantities,
@@ -161,7 +218,7 @@ usePageMeta({
         eventDate,
         guestCount: Number(guestCount),
         cateringTitle,
-        cateringNotes: cateringNotes.trim(),
+        cateringNotes: formattedCateringNotes,
         decorLabel,
         soundLabel,
         extrasQuantities,
@@ -182,6 +239,19 @@ usePageMeta({
   return (
     <div className="min-h-screen bg-[#faf6f0] px-4 py-10 text-[#2b2620]">
       <div className="mx-auto max-w-2xl space-y-6">
+        {/* Specials & Notices Banner */}
+        {promoNotice.active && (
+          <div className="flex items-start gap-3 rounded-xl border border-[#dfb97a] bg-[#fff9ee] p-4 text-xs text-[#4a3718] shadow-xs">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#9a6b26]" />
+            <div>
+              <p className="font-semibold uppercase tracking-wider text-[#9a6b26]">
+                {promoNotice.title}
+              </p>
+              <p className="mt-0.5 leading-relaxed text-[#5c4a2e]">{promoNotice.detail}</p>
+            </div>
+          </div>
+        )}
+
         {/* Header */}
         <div className="text-center">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9a6b26]">
@@ -191,8 +261,8 @@ usePageMeta({
             Book Your Event or Request a Custom Quote
           </h1>
           <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-[#6c6257]">
-            Complete all event and contact fields below to receive an instant estimate, log your
-            booking into our system, and connect directly with our coordinator on WhatsApp.
+            Choose your event style, catering, and add-ons below. Your full itemized price
+            breakdown appears in the Live Quote Breakdown and on your invoice.
           </p>
         </div>
 
@@ -218,9 +288,10 @@ usePageMeta({
           <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-5 text-sm text-emerald-950">
             <p className="font-semibold">Booking Saved — Reference: {bookingRef}</p>
             <p className="mt-1">
-              Estimated Total: <strong>R{totals.estimatedTotal.toLocaleString()}</strong> • 50%
-              Deposit: <strong>R{totals.depositDueNow.toLocaleString()}</strong> • Remaining 50%
-              Balance: <strong>R{totals.balanceDue.toLocaleString()}</strong>
+              Event Subtotal: <strong>R{totals.estimatedTotal.toLocaleString()}</strong> • 50%
+              Deposit: <strong>R{totals.depositDueNow.toLocaleString()}</strong> • Total Upfront
+              (incl. R300 Damage Deposit):{' '}
+              <strong>R{totals.totalUpfrontWithDamageDeposit.toLocaleString()}</strong>
             </p>
             {whatsappUrl && (
               <a
@@ -287,21 +358,21 @@ usePageMeta({
             </div>
           </section>
 
-          {/* 2. Event / Conference Package & Date */}
+          {/* 2. Event Type & Date */}
           <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
             <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
-              2. Event / Conference Package &amp; Date <span className="text-red-600">*</span>
+              2. Event Type &amp; Date <span className="text-red-600">*</span>
             </h2>
 
             <div className="mt-5 space-y-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
-                  SELECT EVENT OR CONFERENCE PACKAGE <span className="text-red-600">*</span>
+                  SELECT EVENT TYPE <span className="text-red-600">*</span>
                 </label>
                 <select
                   required
                   value={eventPackageLabel}
-                  onChange={(e) => setEventPackageLabel(e.target.value)}
+                  onChange={(e) => handlePackageChange(e.target.value)}
                   className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
                 >
                   {EVENT_PACKAGES.map((pkg) => (
@@ -310,7 +381,51 @@ usePageMeta({
                     </option>
                   ))}
                 </select>
-                <p className="mt-1.5 text-xs text-[#6c6257]">{selectedPackageObj.description}</p>
+              </div>
+
+              {/* Package Inclusions & Self-Build Guide */}
+              <div className="rounded-lg border border-[#e7dfd3] bg-[#faf6f0] p-4 text-xs text-[#4a4238]">
+                <p className="font-semibold text-[#1f1b16]">{selectedPackageObj.label}</p>
+                <p className="mt-1 leading-relaxed text-[#6c6257]">
+                  {selectedPackageObj.description}
+                </p>
+                {selectedPackageInclusions && selectedPackageInclusions.length > 0 && (
+                  <ul className="mt-2.5 space-y-1">
+                    {selectedPackageInclusions.map((item) => (
+                      <li key={item} className="flex items-center gap-2 text-[#2b2620]">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#9a6b26]" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {selectedPackageObj.id === 'corporate-team-build' && (
+                  <div className="mt-3 border-t border-[#e7dfd3] pt-3">
+                    <p className="font-semibold text-[#1f1b16]">
+                      Choose 2 Included Sides (Wors, Chuck &amp; Pap included for 30 guests):
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {PACKAGE_INCLUDED_SIDES.map((side) => {
+                        const active = includedSides.includes(side);
+                        return (
+                          <button
+                            key={side}
+                            type="button"
+                            onClick={() => toggleIncludedSide(side)}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                              active
+                                ? 'border-[#1c1917] bg-[#1c1917] text-white'
+                                : 'border-[#dcd2c3] bg-white text-[#4a4238] hover:border-[#9a6b26]'
+                            }`}
+                          >
+                            {side}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -341,7 +456,7 @@ usePageMeta({
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
-                  ESTIMATED GUEST COUNT (MAX {VENUE_DETAILS.maxGuests} PAX){' '}
+                  ESTIMATED GUEST COUNT (MAX {VENUE_DETAILS.maxGuests} GUESTS){' '}
                   <span className="text-red-600">*</span>
                 </label>
                 <input
@@ -353,6 +468,9 @@ usePageMeta({
                   onChange={(e) => setGuestCount(Number(e.target.value))}
                   className="mt-1.5 w-full rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2.5 text-sm text-[#2b2620] focus:border-[#9a6b26] focus:outline-none"
                 />
+                <p className="mt-1 text-xs text-[#6c6257]">
+                  Venue maximum is {VENUE_DETAILS.maxGuests} guests.
+                </p>
               </div>
             </div>
           </section>
@@ -363,8 +481,9 @@ usePageMeta({
               3. Catering Menu Selection
             </h2>
             <p className="mt-3 text-xs leading-relaxed text-[#6c6257]">
-              Note: Minimum 20–30 guests recommended for Tier 1 &amp; Tier 2. Pork dishes are
-              prepared and served in separate trays and utensils for Halaal-conscious guests.
+              Packages that include catering (such as Corporate Conference &amp; Team Building and
+              Private Function) already cover their included meal. Select a Catering Tier below if
+              you want dedicated event catering tiers or custom upgrades.
             </p>
 
             <div className="mt-4 space-y-3">
@@ -465,7 +584,9 @@ usePageMeta({
                     >
                       <div>
                         <div className="text-sm font-medium text-[#1f1b16]">{item.name}</div>
-                        <div className="text-xs text-[#6c6257]">R {item.price.toLocaleString()} each</div>
+                        <div className="text-xs text-[#6c6257]">
+                          Add-on item (priced in Live Quote Breakdown)
+                        </div>
                       </div>
                       <input
                         type="number"
@@ -503,7 +624,7 @@ usePageMeta({
             </div>
           </section>
 
-          {/* Live Quote Breakdown + Contract & EFT Terms */}
+          {/* Single Clean Live Quote Breakdown + Contract & EFT Terms */}
           <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
             <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-2xl font-normal text-[#1f1b16]">
               Live Quote Breakdown
@@ -532,95 +653,45 @@ usePageMeta({
               </div>
             </div>
 
-            <div className="mt-4 flex items-baseline justify-between border-t border-[#e7dfd3] pt-4">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
-                ESTIMATED EVENT TOTAL
-              </span>
-              <span className="font-serif text-3xl font-semibold text-[#9a6b26]">
-                R {totals.estimatedTotal.toLocaleString()}
-              </span>
-            </div>
-
-            <div className="space-y-2 border-t border-[#e7dfd3] pt-4 text-sm">
-  <div className="flex justify-between text-[#4a4238]">
-    <span>Event &amp; Services Subtotal</span>
-    <span>R {totals.estimatedTotal.toLocaleString()}</span>
-  </div>
-  <div className="flex justify-between text-[#4a4238]">
-    <span>Refundable Damage Deposit (Included)</span>
-    <span>R {totals.damageDeposit.toLocaleString()}</span>
-  </div>
-
-  <div className="flex justify-between border-t border-[#dcd2c3] pt-2 text-base font-bold text-[#1a1a1a]">
-    <span>FULL TOTAL AMOUNT</span>
-    <span>R {(totals.estimatedTotal + totals.damageDeposit).toLocaleString()}</span>
-  </div>
-
-  <div className="mt-3 rounded-lg bg-[#faf6f0] p-3 text-xs space-y-1.5">
-    <div className="flex justify-between text-[#4a4238]">
-      <span>50% Booking Deposit (Non-Refundable)</span>
-      <span>R {totals.depositDueNow.toLocaleString()}</span>
-    </div>
-    <div className="flex justify-between text-[#4a4238]">
-      <span>Refundable Damage Deposit</span>
-      <span>R {totals.damageDeposit.toLocaleString()}</span>
-    </div>
-    <div className="flex justify-between border-t border-[#e7dfd3] pt-1.5 font-bold text-[#9a6b26]">
-      <span>Total Due Upfront to Secure Date</span>
-      <span>R {totals.totalUpfrontWithDamageDeposit.toLocaleString()}</span>
-    </div>
-    <div className="flex justify-between text-[#6b6054]">
-      <span>Balance Due on or Before Event Date</span>
-      <span>R {totals.balanceDue.toLocaleString()}</span>
-    </div>
-  </div>
-</div>
-
-            <div className="mt-2 flex items-center justify-between text-xs text-[#4a4238]">
-              <span>Refundable Damage Deposit (separate, returned post-event)</span>
-              <span className="font-semibold">R {totals.damageDeposit.toLocaleString()}</span>
-            </div>
-
-            <div className="mt-4 rounded-lg border border-[#e7dfd3] bg-[#faf6f0] p-4 text-xs leading-relaxed text-[#4a4238]">
-              <div className="flex justify-between py-0.5">
-                <span>50% Non-Refundable Deposit Due Now:</span>
-                <strong>R {totals.depositDueNow.toLocaleString()}</strong>
+            <div className="mt-4 space-y-2 border-t border-[#e7dfd3] pt-4 text-sm">
+              <div className="flex justify-between text-[#4a4238]">
+                <span>Event &amp; Services Subtotal</span>
+                <span>R {totals.estimatedTotal.toLocaleString()}</span>
               </div>
-              <div className="flex justify-between py-0.5">
-                <span>Total Due Upfront (50% Deposit + R300 Refundable Damage Deposit):</span>
-                <strong>R {totals.totalUpfrontWithDamageDeposit.toLocaleString()}</strong>
+              <div className="flex justify-between text-[#4a4238]">
+                <span>Refundable Damage Deposit</span>
+                <span>R {totals.damageDeposit.toLocaleString()}</span>
               </div>
-              <div className="flex justify-between py-0.5">
-                <span>50% Balance (Due on or before event date):</span>
-                <strong>R {totals.balanceDue.toLocaleString()}</strong>
+              <div className="flex justify-between border-t border-[#dcd2c3] pt-2 text-base font-bold text-[#1a1a1a]">
+                <span>FULL TOTAL AMOUNT (INCLUDING DAMAGE DEPOSIT)</span>
+                <span className="font-serif text-2xl text-[#9a6b26]">
+                  R {(totals.estimatedTotal + totals.damageDeposit).toLocaleString()}
+                </span>
+              </div>
+
+              <div className="mt-3 space-y-1.5 rounded-lg bg-[#faf6f0] p-3.5 text-xs">
+                <div className="flex justify-between text-[#4a4238]">
+                  <span>50% Booking Deposit (Non-Refundable)</span>
+                  <strong>R {totals.depositDueNow.toLocaleString()}</strong>
+                </div>
+                <div className="flex justify-between text-[#4a4238]">
+                  <span>Refundable Damage Deposit</span>
+                  <strong>R {totals.damageDeposit.toLocaleString()}</strong>
+                </div>
+                <div className="flex justify-between border-t border-[#e7dfd3] pt-1.5 font-bold text-[#9a6b26]">
+                  <span>Total Due Upfront to Secure Date</span>
+                  <span>R {totals.totalUpfrontWithDamageDeposit.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-[#6b6054]">
+                  <span>Remaining 50% Balance (Due on or before event date)</span>
+                  <strong>R {totals.balanceDue.toLocaleString()}</strong>
+                </div>
               </div>
             </div>
 
-            <div className="mt-4 flex items-baseline justify-between border-t border-[#e7dfd3] pt-4">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
-                ESTIMATED TOTAL
-              </span>
-              <span className="font-serif text-3xl font-semibold text-[#9a6b26]">
-                R {totals.estimatedTotal.toLocaleString()}
-              </span>
-            </div>
-
-            {/* 50/50 Payment Split, Banking & Contract Summary */}
+            {/* EFT Banking & Contract Summary */}
             <div className="mt-5 rounded-lg border border-[#e7dfd3] bg-[#faf6f0] p-4 text-xs leading-relaxed text-[#4a4238]">
-              <div className="flex justify-between py-0.5">
-                <span>50% Non-Refundable Deposit Due Now:</span>
-                <strong>R {totals.depositDueNow.toLocaleString()}</strong>
-              </div>
-              <div className="flex justify-between py-0.5">
-                <span>50% Balance (Due on or before event date):</span>
-                <strong>R {totals.balanceDue.toLocaleString()}</strong>
-              </div>
-              <div className="flex justify-between py-0.5">
-                <span>Refundable Damage Deposit (Cleaning included; max {VENUE_DETAILS.maxGuests} pax):</span>
-                <strong>R {VENUE_DETAILS.damageDeposit}.00</strong>
-              </div>
-
-              <div className="mt-3 border-t border-[#e7dfd3] pt-2.5">
+              <div>
                 <p className="font-semibold text-[#1f1b16]">EFT Banking Details</p>
                 <p>
                   {VENUE_DETAILS.bank.bankName} ({VENUE_DETAILS.bank.accountType}) • Holder:{' '}
@@ -630,7 +701,7 @@ usePageMeta({
                 </p>
               </div>
 
-              <div className="mt-2.5 border-t border-[#e7dfd3] pt-2.5">
+              <div className="mt-3 border-t border-[#e7dfd3] pt-2.5">
                 <p className="font-semibold text-[#1f1b16]">Key Contract &amp; Venue Terms</p>
                 <ul className="mt-1 list-disc space-y-1 pl-4">
                   <li>
@@ -677,43 +748,40 @@ usePageMeta({
               WhatsApp ({VENUE_DETAILS.phoneDisplay}) for instant confirmation.
             </p>
 
-<button
-  type="button"
-  onClick={() =>
-    downloadInvoicePdf({
-      bookingReference: bookingRef || 'NJZ-DRAFT',
-      issueDate: new Date().toLocaleDateString('en-ZA'),
-      clientName: clientName.trim(),
-      clientEmail: clientEmail.trim(),
-      clientPhone: clientPhone.trim(),
-      eventPackageLabel,
-      eventDate,
-      guestCount: Number(guestCount),
-      cateringTitle,
-      decorLabel,
-      soundLabel,
-      venueCost: totals.venueCost,
-      cateringCost: totals.cateringCost,
-      decorCost: totals.decorCost,
-      soundCost: totals.soundCost,
-      extrasCost: totals.extrasCost,
-      estimatedTotal: totals.estimatedTotal,
-      depositDueNow: totals.depositDueNow,
-      damageDeposit: totals.damageDeposit,
-      totalUpfrontDue: totals.totalUpfrontWithDamageDeposit,
-      balanceDue: totals.balanceDue,
-    })
-  }
-  className="mt-3 inline-flex items-center justify-center rounded-md border border-[#9a6b26] bg-white px-4 py-2.5 text-sm font-semibold text-[#9a6b26] hover:bg-[#faf6f0]"
->
-  Download Invoice PDF
-</button>
-
+            <button
+              type="button"
+              onClick={() =>
+                downloadInvoicePdf({
+                  bookingReference: bookingRef || 'NJZ-DRAFT',
+                  issueDate: new Date().toLocaleDateString('en-ZA'),
+                  clientName: clientName.trim(),
+                  clientEmail: clientEmail.trim(),
+                  clientPhone: clientPhone.trim(),
+                  eventPackageLabel,
+                  eventDate,
+                  guestCount: Number(guestCount),
+                  cateringTitle,
+                  decorLabel,
+                  soundLabel,
+                  venueCost: totals.venueCost,
+                  cateringCost: totals.cateringCost,
+                  decorCost: totals.decorCost,
+                  soundCost: totals.soundCost,
+                  extrasCost: totals.extrasCost,
+                  estimatedTotal: totals.estimatedTotal,
+                  depositDueNow: totals.depositDueNow,
+                  damageDeposit: totals.damageDeposit,
+                  totalUpfrontDue: totals.totalUpfrontWithDamageDeposit,
+                  balanceDue: totals.balanceDue,
+                })
+              }
+              className="mt-3 inline-flex items-center justify-center rounded-md border border-[#9a6b26] bg-white px-4 py-2.5 text-sm font-semibold text-[#9a6b26] hover:bg-[#faf6f0]"
+            >
+              Download Invoice PDF
+            </button>
           </section>
         </form>
       </div>
     </div>
   );
 }
-
-export default Quote;

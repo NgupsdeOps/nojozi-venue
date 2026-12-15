@@ -1,305 +1,367 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Calendar as CalendarIcon,
-  CheckCircle2,
-  Download,
   Lock,
-  MessageCircle,
-  PlusCircle,
+  Plus,
   RefreshCw,
+  Megaphone,
+  Check,
   Search,
+  Calendar,
+  Users,
+  Wallet,
 } from 'lucide-react';
-import { AvailabilityCalendar } from '../components/AvailabilityCalendar';
-import type { BookedSlot } from '../components/AvailabilityCalendar';
-import { downloadInvoicePdf } from '../lib/invoicePdfClient';
+import {
+  calculateQuoteTotals,
+  CATERING_OPTIONS,
+  DECOR_OPTIONS,
+  EVENT_PACKAGES,
+  SOUND_OPTIONS,
+  VENUE_DETAILS,
+} from '../lib/bookingContract';
 import { usePageMeta } from '../lib/usePageMeta';
 
+type BookingStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
+type PaymentStatus = 'unpaid' | 'deposit_paid' | 'paid' | 'refunded';
+
 interface BookingRecord {
-  id: number;
-  booking_reference?: string;
+  id: number | string;
+  booking_reference: string;
   client_name: string;
   client_email: string;
   client_phone: string;
-  event_package: string;
+  event_type: string;
   event_date: string;
   guest_count: number;
-  catering_tier?: string;
-  decor_theme?: string;
-  sound_package?: string;
+  catering_tier: string;
+  catering_notes?: string;
+  decor_theme: string;
+  sound_package: string;
   special_requests?: string;
   estimated_total: number;
-  payment_status?: string;
-  status?: string;
+  deposit_due_now: number;
+  balance_due: number;
+  status: BookingStatus;
+  payment_status: PaymentStatus;
+  created_at?: string;
 }
 
-export default function Admin() {
+const BOOKING_STATUSES: BookingStatus[] = ['pending', 'confirmed', 'completed', 'cancelled'];
+const PAYMENT_STATUSES: PaymentStatus[] = ['unpaid', 'deposit_paid', 'paid', 'refunded'];
 
+const STORAGE_PASS_KEY = 'nojozi_admin_passcode';
+
+export function Admin() {
   usePageMeta({
-  title: 'Admin Dashboard | Nojozi Venue',
-  description: 'Internal venue operations and booking schedule.',
-  canonicalPath: '/admin',
-  noIndex: true,
-});
+    title: 'Admin Dashboard | Nojozi Venue',
+    description: 'Manage bookings, payment statuses, and specials announcements for Nojozi Venue.',
+    canonicalPath: '/admin',
+  });
 
-  const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem('njz_admin_key') || '');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [passcode, setPasscode] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(STORAGE_PASS_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [unlocked, setUnlocked] = useState<boolean>(() => Boolean(passcode));
+  const [authError, setAuthError] = useState('');
 
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [loadingBookings, setLoadingBookings] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [feedbackMsg, setFeedbackMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
-  // Filters & Tabs
-  const [activeTab, setActiveTab] = useState<'upcoming' | 'past' | 'all'>('upcoming');
-  const [searchTerm, setSearchTerm] = useState('');
+  // Announcements state
+  const [bannerActive, setBannerActive] = useState(false);
+  const [bannerTitle, setBannerTitle] = useState('Seasonal Specials & Event Notices');
+  const [bannerMessage, setBannerMessage] = useState('');
+  const [bannerPromoCode, setBannerPromoCode] = useState('');
+  const [bannerCtaLabel, setBannerCtaLabel] = useState('Build Your Quote');
+  const [bannerCtaLink, setBannerCtaLink] = useState('/quote');
+  const [savingBanner, setSavingBanner] = useState(false);
 
-  // Manual Offline Booking / Block Date Form
-  const [manualDate, setManualDate] = useState('');
-  const [manualName, setManualName] = useState('');
-  const [manualPhone, setManualPhone] = useState('');
-  const [manualPackage, setManualPackage] = useState('Private Function (Offline Contact)');
-  const [manualGuests, setManualGuests] = useState(30);
-  const [manualTotal, setManualTotal] = useState(0);
-  const [manualPaymentStatus, setManualPaymentStatus] = useState('deposit_paid');
-  const [manualNotes, setManualNotes] = useState('');
-  const [savingManual, setSavingManual] = useState(false);
+  // Offline / Manual booking form state
+  const [showNewBooking, setShowNewBooking] = useState(false);
+  const [newClientName, setNewClientName] = useState('');
+  const [newClientEmail, setNewClientEmail] = useState('');
+  const [newClientPhone, setNewClientPhone] = useState('');
+  const [newEventType, setNewEventType] = useState(EVENT_PACKAGES[0].label);
+  const [newEventDate, setNewEventDate] = useState('');
+  const [newGuestCount, setNewGuestCount] = useState<number>(30);
+  const [newCateringTier, setNewCateringTier] = useState(CATERING_OPTIONS[0].title);
+  const [newCateringNotes, setNewCateringNotes] = useState('');
+  const [newDecorTheme, setNewDecorTheme] = useState(DECOR_OPTIONS[0].label);
+  const [newSoundPackage, setNewSoundPackage] = useState(SOUND_OPTIONS[0].label);
+  const [newSpecialRequests, setNewSpecialRequests] = useState('Logged via Admin Dashboard');
+  const [newStatus, setNewStatus] = useState<BookingStatus>('confirmed');
+  const [newPaymentStatus, setNewPaymentStatus] = useState<PaymentStatus>('deposit_paid');
+  const [creatingBooking, setCreatingBooking] = useState(false);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const authHeaders = useMemo(() => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (passcode.trim()) {
+      headers['x-admin-password'] = passcode.trim();
+    }
+    return headers;
+  }, [passcode]);
 
-  const fetchBookings = async (keyToUse: string) => {
-    setLoading(true);
-    setError('');
+  const loadBookings = useCallback(async () => {
+    setLoadingBookings(true);
+    setErrorMsg('');
     try {
       const res = await fetch('/api/admin-bookings', {
-        headers: { 'x-admin-key': keyToUse },
+        method: 'GET',
+        headers: authHeaders,
       });
+      if (res.status === 401) {
+        setUnlocked(false);
+        setAuthError('Invalid admin passcode. Please try again.');
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to authenticate.');
+        throw new Error(data.error || 'Failed to load bookings.');
       }
-      setBookings(Array.isArray(data.bookings) ? data.bookings : []);
-      setIsAuthenticated(true);
-      sessionStorage.setItem('njz_admin_key', keyToUse);
-      setAdminKey(keyToUse);
+      const list = Array.isArray(data.bookings) ? data.bookings : Array.isArray(data) ? data : [];
+      setBookings(list);
+      setUnlocked(true);
+      setAuthError('');
     } catch (err: any) {
-      setError(err.message || 'Unable to load bookings.');
-      setIsAuthenticated(false);
+      setErrorMsg(err?.message || 'Error loading bookings.');
     } finally {
-      setLoading(false);
+      setLoadingBookings(false);
     }
-  };
+  }, [authHeaders]);
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    fetchBookings(passwordInput.trim());
-  };
-
-  const handleManualBlockSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualDate) return;
-    setSavingManual(true);
-    setError('');
-    setSuccessMsg('');
-
+  const loadAnnouncement = useCallback(async () => {
     try {
-      const res = await fetch('/api/admin-bookings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-key': adminKey,
-        },
-        body: JSON.stringify({
-          eventDate: manualDate,
-          clientName: manualName || 'Personal Contact / Blocked Date',
-          clientPhone: manualPhone || '069 909 0089',
-          eventPackage: manualPackage,
-          guestCount: manualGuests,
-          estimatedTotal: manualTotal,
-          paymentStatus: manualPaymentStatus,
-          notes: manualNotes,
-        }),
-      });
+      const res = await fetch('/api/announcements');
+      if (!res.ok) return;
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to block date.');
-
-      setSuccessMsg(data.message || `Date ${manualDate} marked as booked.`);
-      setManualDate('');
-      setManualName('');
-      setManualPhone('');
-      setManualTotal(0);
-      setManualNotes('');
-      await fetchBookings(adminKey);
-    } catch (err: any) {
-      setError(err.message || 'Could not save offline booking.');
-    } finally {
-      setSavingManual(false);
+      if (data?.announcement) {
+        setBannerActive(Boolean(data.announcement.active));
+        setBannerTitle(data.announcement.title || 'Seasonal Specials & Event Notices');
+        setBannerMessage(data.announcement.message || '');
+        setBannerPromoCode(data.announcement.promoCode || '');
+        setBannerCtaLabel(data.announcement.ctaLabel || 'Build Your Quote');
+        setBannerCtaLink(data.announcement.ctaLink || '/quote');
+      }
+    } catch {
+      // Ignore if offline
     }
+  }, []);
+
+  useEffect(() => {
+    loadAnnouncement();
+    if (unlocked) {
+      loadBookings();
+    }
+  }, [unlocked, loadBookings, loadAnnouncement]);
+
+  const handleUnlock = (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      sessionStorage.setItem(STORAGE_PASS_KEY, passcode.trim());
+    } catch {
+      // Ignore storage errors
+    }
+    setUnlocked(true);
+    loadBookings();
   };
 
-const handleStatusUpdate = async (
-    id: number,
-    updates: { status?: string; paymentStatus?: string }
+  const handleUpdateBooking = async (
+    booking: BookingRecord,
+    patch: Partial<Pick<BookingRecord, 'status' | 'payment_status'>>
   ) => {
-    setError('');
-    setSuccessMsg('');
+    setFeedbackMsg('');
+    setErrorMsg('');
     try {
       const res = await fetch('/api/admin-bookings', {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-key': adminKey,
-        },
-        body: JSON.stringify({ id, ...updates }),
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: booking.id,
+          booking_reference: booking.booking_reference,
+          ...patch,
+        }),
       });
-
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.details || data.error || `Update failed (${res.status})`);
+        throw new Error(data.error || 'Could not update booking.');
       }
-
       setBookings((prev) =>
-        prev.map((row) =>
-          row.id === id
-            ? {
-                ...row,
-                ...(updates.status ? { status: updates.status } : {}),
-                ...(updates.paymentStatus ? { payment_status: updates.paymentStatus } : {}),
-              }
-            : row
+        prev.map((item) =>
+          item.booking_reference === booking.booking_reference ? { ...item, ...patch } : item
         )
       );
-      setSuccessMsg('Booking updated.');
+      setFeedbackMsg(`Updated ${booking.booking_reference}.`);
     } catch (err: any) {
-      setError(err.message || 'Could not update booking.');
-      await fetchBookings(adminKey);
+      setErrorMsg(err?.message || 'Update failed.');
     }
   };
 
-  const bookedSlots: BookedSlot[] = useMemo(() => {
-    return bookings
-      .filter((b) => (b.status || '').toLowerCase() !== 'cancelled' && b.event_date)
-      .map((b) => ({
-        date: String(b.event_date).slice(0, 10),
-        packageLabel: `${b.event_package} (${b.client_name})`,
-        status: b.status || 'confirmed',
-      }));
-  }, [bookings]);
+  const newBookingTotals = useMemo(
+    () =>
+      calculateQuoteTotals({
+        eventPackageLabel: newEventType,
+        guestCount: newGuestCount,
+        cateringTitle: newCateringTier,
+        decorLabel: newDecorTheme,
+        soundLabel: newSoundPackage,
+        extrasQuantities: {},
+      }),
+    [newEventType, newGuestCount, newCateringTier, newDecorTheme, newSoundPackage]
+  );
 
-  const { upcomingBookings, pastBookings, totalRevenue, pendingDepositsCount } = useMemo(() => {
-    const active = bookings.filter((b) => (b.status || '').toLowerCase() !== 'cancelled');
-    const upcoming = active
-      .filter((b) => String(b.event_date).slice(0, 10) >= todayIso)
-      .sort((a, b) => String(a.event_date).localeCompare(String(b.event_date)));
+  const handleCreateOfflineBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedbackMsg('');
+    setErrorMsg('');
 
-    const past = active
-      .filter((b) => String(b.event_date).slice(0, 10) < todayIso)
-      .sort((a, b) => String(b.event_date).localeCompare(String(a.event_date)));
+    if (Number(newGuestCount) > VENUE_DETAILS.maxGuests) {
+      setErrorMsg(`Guest count cannot exceed ${VENUE_DETAILS.maxGuests}.`);
+      return;
+    }
 
-    const revenue = active.reduce((sum, b) => sum + Number(b.estimated_total || 0), 0);
-    const unpaid = upcoming.filter((b) => (b.payment_status || 'unpaid') === 'unpaid').length;
+    setCreatingBooking(true);
+    try {
+      const res = await fetch('/api/admin-bookings', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          clientName: newClientName.trim(),
+          clientEmail: newClientEmail.trim(),
+          clientPhone: newClientPhone.trim(),
+          eventType: newEventType,
+          eventDate: newEventDate,
+          guestCount: newBookingTotals.safeGuests,
+          cateringTier: newCateringTier,
+          cateringNotes: newCateringNotes.trim(),
+          decorTheme: newDecorTheme,
+          soundPackage: newSoundPackage,
+          specialRequests: newSpecialRequests.trim() || 'Offline / Walk-in booking',
+          estimatedTotal: newBookingTotals.estimatedTotal,
+          depositDueNow: newBookingTotals.depositDueNow,
+          balanceDue: newBookingTotals.balanceDue,
+          status: newStatus,
+          paymentStatus: newPaymentStatus,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to create offline booking.');
+      }
 
-    return {
-      upcomingBookings: upcoming,
-      pastBookings: past,
-      totalRevenue: revenue,
-      pendingDepositsCount: unpaid,
-    };
-  }, [bookings, todayIso]);
-
-  const displayedBookings = useMemo(() => {
-    const base =
-      activeTab === 'upcoming'
-        ? upcomingBookings
-        : activeTab === 'past'
-          ? pastBookings
-          : bookings;
-
-    if (!searchTerm.trim()) return base;
-    const q = searchTerm.toLowerCase();
-    return base.filter(
-      (b) =>
-        (b.client_name || '').toLowerCase().includes(q) ||
-        (b.client_phone || '').toLowerCase().includes(q) ||
-        (b.booking_reference || '').toLowerCase().includes(q) ||
-        (b.event_package || '').toLowerCase().includes(q) ||
-        String(b.event_date || '').includes(q)
-    );
-  }, [activeTab, upcomingBookings, pastBookings, bookings, searchTerm]);
-
-  const exportCsv = () => {
-    const headers = [
-      'Reference',
-      'Event Date',
-      'Client Name',
-      'Phone',
-      'Email',
-      'Package',
-      'Guests',
-      'Total (ZAR)',
-      'Payment Status',
-      'Booking Status',
-    ];
-    const rows = displayedBookings.map((b) => [
-      b.booking_reference || `ID-${b.id}`,
-      String(b.event_date).slice(0, 10),
-      `"${(b.client_name || '').replace(/"/g, '""')}"`,
-      b.client_phone || '',
-      b.client_email || '',
-      `"${(b.event_package || '').replace(/"/g, '""')}"`,
-      b.guest_count || 0,
-      b.estimated_total || 0,
-      b.payment_status || 'unpaid',
-      b.status || 'pending',
-    ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Nojozi-Bookings-${activeTab}-${todayIso}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+      setFeedbackMsg(`Created offline booking ${data.booking_reference || ''}.`);
+      setShowNewBooking(false);
+      setNewClientName('');
+      setNewClientEmail('');
+      setNewClientPhone('');
+      setNewEventDate('');
+      setNewCateringNotes('');
+      await loadBookings();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Error creating offline booking.');
+    } finally {
+      setCreatingBooking(false);
+    }
   };
 
-  if (!isAuthenticated) {
+  const handleSaveAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBanner(true);
+    setFeedbackMsg('');
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/announcements', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          active: bannerActive,
+          title: bannerTitle.trim(),
+          message: bannerMessage.trim(),
+          promoCode: bannerPromoCode.trim(),
+          ctaLabel: bannerCtaLabel.trim() || 'Build Your Quote',
+          ctaLink: bannerCtaLink.trim() || '/quote',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not save announcement.');
+      }
+      setFeedbackMsg('Specials & Announcements banner updated.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Error saving announcement.');
+    } finally {
+      setSavingBanner(false);
+    }
+  };
+
+  const filteredBookings = useMemo(() => {
+    return bookings.filter((b) => {
+      const matchesStatus = statusFilter === 'all' || b.status === statusFilter;
+      const q = searchQuery.trim().toLowerCase();
+      const matchesQuery =
+        !q ||
+        String(b.booking_reference || '').toLowerCase().includes(q) ||
+        String(b.client_name || '').toLowerCase().includes(q) ||
+        String(b.client_phone || '').toLowerCase().includes(q) ||
+        String(b.event_type || '').toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [bookings, statusFilter, searchQuery]);
+
+  const stats = useMemo(() => {
+    const totalPipeline = bookings
+      .filter((b) => b.status !== 'cancelled')
+      .reduce((sum, b) => sum + Number(b.estimated_total || 0), 0);
+    const confirmedCount = bookings.filter((b) => b.status === 'confirmed').length;
+    const pendingCount = bookings.filter((b) => b.status === 'pending').length;
+    return { totalPipeline, confirmedCount, pendingCount, totalCount: bookings.length };
+  }, [bookings]);
+
+  if (!unlocked) {
     return (
-      <div className="min-h-[75vh] bg-[#faf6f0] px-4 py-16">
+      <div className="min-h-screen bg-[#faf6f0] px-4 py-16 text-[#2b2620]">
         <div className="mx-auto max-w-md rounded-xl border border-[#e7dfd3] bg-white p-8 shadow-xs">
-          <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#faf6f0] text-[#9a6b26]">
+          <div className="flex items-center gap-2.5 text-[#9a6b26]">
             <Lock className="h-5 w-5" />
+            <span className="text-xs font-semibold uppercase tracking-widest">
+              Venue Operations
+            </span>
           </div>
-          <h1 className="font-serif text-2xl text-[#1a1a1a]">Nojozi Venue Admin</h1>
-          <p className="mt-1 text-sm text-[#6b6054]">
-            Enter your admin passcode to manage bookings, block dates, and track payments.
+          <h1 className="mt-2 font-serif text-3xl text-[#1f1b16]">Admin Sign In</h1>
+          <p className="mt-2 text-xs leading-relaxed text-[#6c6257]">
+            Enter your admin passcode to manage bookings, payment statuses, and specials notices.
           </p>
 
-          {error && (
-            <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-              {error}
+          {authError && (
+            <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-800">
+              {authError}
             </div>
           )}
 
-          <form onSubmit={handleLogin} className="mt-5 space-y-4">
+          <form onSubmit={handleUnlock} className="mt-5 space-y-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
-                Admin Passcode
+                ADMIN PASSCODE
               </label>
               <input
                 type="password"
-                required
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="Enter admin passcode"
-                className="mt-1.5 w-full rounded-md border border-[#dcd2c3] px-3.5 py-2.5 text-sm"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                placeholder="Enter passcode"
+                className="mt-1.5 w-full rounded-md border border-[#dcd2c3] px-3.5 py-2.5 text-sm focus:border-[#9a6b26] focus:outline-none"
               />
             </div>
             <button
               type="submit"
-              disabled={loading}
-              className="w-full rounded-md bg-[#9a6b26] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#82591e] disabled:opacity-60"
+              className="w-full rounded-md bg-[#1c1917] px-4 py-3 text-xs font-semibold uppercase tracking-widest text-white hover:bg-[#2f2a27]"
             >
-              {loading ? 'Signing in...' : 'Open Admin Dashboard'}
+              Unlock Dashboard
             </button>
           </form>
         </div>
@@ -308,417 +370,535 @@ const handleStatusUpdate = async (
   }
 
   return (
-    <div className="min-h-screen bg-[#faf6f0] px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-7xl space-y-8">
-        {/* Top Bar */}
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div className="min-h-screen bg-[#faf6f0] px-4 py-8 text-[#2b2620]">
+      <div className="mx-auto max-w-6xl space-y-6">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="font-serif text-3xl text-[#1a1a1a]">Venue Operations &amp; Schedule</h1>
-            <p className="text-sm text-[#6b6054]">
-              Manage upcoming &amp; past events, block dates from personal contacts, and export invoices.
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9a6b26]">
+              NOJOZI VENUE • OPERATIONS
             </p>
+            <h1 className="mt-1 font-serif text-3xl text-[#1f1b16]">Bookings &amp; Specials Admin</h1>
           </div>
-          <div className="flex flex-wrap gap-2">
+
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => fetchBookings(adminKey)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2 text-xs font-semibold text-[#1a1a1a] hover:bg-[#faf6f0]"
+              onClick={loadBookings}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#dcd2c3] bg-white px-3.5 py-2 text-xs font-semibold text-[#2b2620] hover:bg-[#f5efe6]"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingBookings ? 'animate-spin' : ''}`} />
               Refresh
             </button>
             <button
               type="button"
-              onClick={exportCsv}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#1a1a1a] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#333]"
+              onClick={() => setShowNewBooking((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#1c1917] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white hover:bg-[#2f2a27]"
             >
-              <Download className="h-3.5 w-3.5" />
-              Export CSV
+              <Plus className="h-3.5 w-3.5" />
+              {showNewBooking ? 'Close Offline Form' : 'New Offline Booking'}
             </button>
           </div>
         </div>
 
-        {/* KPI Cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-[#e7dfd3] bg-white p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#6b6054]">
-              Upcoming Events
-            </p>
-            <p className="mt-2 font-serif text-3xl text-[#1a1a1a]">{upcomingBookings.length}</p>
+        {feedbackMsg && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+            <Check className="h-4 w-4 shrink-0" />
+            <span>{feedbackMsg}</span>
           </div>
-          <div className="rounded-xl border border-[#e7dfd3] bg-white p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#6b6054]">
-              Past Events Completed
-            </p>
-            <p className="mt-2 font-serif text-3xl text-[#1a1a1a]">{pastBookings.length}</p>
+        )}
+
+        {errorMsg && (
+          <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+            {errorMsg}
           </div>
-          <div className="rounded-xl border border-[#e7dfd3] bg-white p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#6b6054]">
-              Awaiting 50% Deposit
+        )}
+
+        {/* Summary Cards */}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-[#e7dfd3] bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs text-[#6c6257]">
+              <span>Total Bookings</span>
+              <Calendar className="h-4 w-4 text-[#9a6b26]" />
+            </div>
+            <p className="mt-2 font-serif text-2xl font-semibold text-[#1f1b16]">
+              {stats.totalCount}
             </p>
-            <p className="mt-2 font-serif text-3xl text-[#b45309]">{pendingDepositsCount}</p>
           </div>
-          <div className="rounded-xl border border-[#e7dfd3] bg-white p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#6b6054]">
-              Active Pipeline Value
+
+          <div className="rounded-xl border border-[#e7dfd3] bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs text-[#6c6257]">
+              <span>Pending Review</span>
+              <Users className="h-4 w-4 text-[#9a6b26]" />
+            </div>
+            <p className="mt-2 font-serif text-2xl font-semibold text-[#1f1b16]">
+              {stats.pendingCount}
             </p>
-            <p className="mt-2 font-serif text-3xl text-[#9a6b26]">
-              R {totalRevenue.toLocaleString()}
+          </div>
+
+          <div className="rounded-xl border border-[#e7dfd3] bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs text-[#6c6257]">
+              <span>Confirmed Events</span>
+              <Check className="h-4 w-4 text-emerald-700" />
+            </div>
+            <p className="mt-2 font-serif text-2xl font-semibold text-[#1f1b16]">
+              {stats.confirmedCount}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#e7dfd3] bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between text-xs text-[#6c6257]">
+              <span>Active Event Subtotal</span>
+              <Wallet className="h-4 w-4 text-[#9a6b26]" />
+            </div>
+            <p className="mt-2 font-serif text-2xl font-semibold text-[#9a6b26]">
+              R {stats.totalPipeline.toLocaleString()}
             </p>
           </div>
         </div>
 
-        {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </div>
-        )}
-        {successMsg && (
-          <div className="flex items-center gap-2 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-            <CheckCircle2 className="h-4 w-4" />
-            {successMsg}
-          </div>
-        )}
-
-        {/* Calendar + Manual Offline Booking / Date Blocker */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <AvailabilityCalendar
-              bookedSlots={bookedSlots}
-              selectedDate={manualDate}
-              onSelectDate={(iso) => setManualDate(iso)}
-              showLabels
-            />
+        {/* Specials & Announcements Manager */}
+        <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+          <div className="flex items-center gap-2 border-b border-[#efe8dd] pb-3">
+            <Megaphone className="h-4 w-4 text-[#9a6b26]" />
+            <h2 className="font-serif text-xl text-[#1f1b16]">
+              Specials, Discounts &amp; Announcements Banner
+            </h2>
           </div>
 
-          <div className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs lg:col-span-5">
-            <div className="flex items-center gap-2 border-b border-[#efe8dd] pb-3">
-              <PlusCircle className="h-5 w-5 text-[#9a6b26]" />
-              <h2 className="font-serif text-xl text-[#1a1a1a]">
-                Log Offline Booking / Block Date
-              </h2>
-            </div>
-            <p className="mt-2 text-xs text-[#6b6054]">
-              Use this when a client books via WhatsApp, phone call, or personal contact—or to mark a date unavailable on the website calendar.
-            </p>
+          <form onSubmit={handleSaveAnnouncement} className="mt-4 space-y-4">
+            <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[#1f1b16]">
+              <input
+                type="checkbox"
+                checked={bannerActive}
+                onChange={(e) => setBannerActive(e.target.checked)}
+                className="h-4 w-4 accent-[#9a6b26]"
+              />
+              <span>Show announcement banner publicly on the website</span>
+            </label>
 
-            <form onSubmit={handleManualBlockSubmit} className="mt-4 space-y-3">
+            <div className="grid gap-4 md:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                  Date to Mark Booked / Unavailable *
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  NOTICE HEADING
                 </label>
                 <input
-                  type="date"
-                  required
-                  value={manualDate}
-                  onChange={(e) => setManualDate(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
+                  type="text"
+                  value={bannerTitle}
+                  onChange={(e) => setBannerTitle(e.target.value)}
+                  placeholder="e.g., Weekend Braai Special"
+                  className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3.5 py-2 text-sm focus:border-[#9a6b26] focus:outline-none"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  PROMO CODE (OPTIONAL)
+                </label>
+                <input
+                  type="text"
+                  value={bannerPromoCode}
+                  onChange={(e) => setBannerPromoCode(e.target.value)}
+                  placeholder="e.g., NOJOZI10"
+                  className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3.5 py-2 text-sm focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+            </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                ANNOUNCEMENT / DISCOUNT DETAILS
+              </label>
+              <input
+                type="text"
+                value={bannerMessage}
+                onChange={(e) => setBannerMessage(e.target.value)}
+                placeholder="e.g., Book a Private Function or Corporate Team Build this month for seasonal savings."
+                className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3.5 py-2 text-sm focus:border-[#9a6b26] focus:outline-none"
+              />
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  BUTTON TEXT
+                </label>
+                <input
+                  type="text"
+                  value={bannerCtaLabel}
+                  onChange={(e) => setBannerCtaLabel(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3.5 py-2 text-sm focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  BUTTON LINK
+                </label>
+                <input
+                  type="text"
+                  value={bannerCtaLink}
+                  onChange={(e) => setBannerCtaLink(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3.5 py-2 text-sm focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingBanner}
+              className="rounded-md bg-[#9a6b26] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white hover:bg-[#82581d] disabled:opacity-50"
+            >
+              {savingBanner ? 'Saving Banner...' : 'Save Announcement'}
+            </button>
+          </form>
+        </section>
+
+        {/* Offline Booking Form */}
+        {showNewBooking && (
+          <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+            <h2 className="border-b border-[#efe8dd] pb-3 font-serif text-xl text-[#1f1b16]">
+              Log Offline / Walk-In Booking (Max {VENUE_DETAILS.maxGuests} Guests)
+            </h2>
+
+            <form onSubmit={handleCreateOfflineBooking} className="mt-4 space-y-4">
+              <div className="grid gap-4 md:grid-cols-3">
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                    Client / Contact Name
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    CLIENT NAME *
                   </label>
                   <input
                     type="text"
-                    value={manualName}
-                    onChange={(e) => setManualName(e.target.value)}
-                    placeholder="e.g., Thabo M. (Phone)"
+                    required
+                    value={newClientName}
+                    onChange={(e) => setNewClientName(e.target.value)}
                     className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                    Phone Number
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    EMAIL *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={newClientEmail}
+                    onChange={(e) => setNewClientEmail(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    PHONE *
                   </label>
                   <input
                     type="tel"
-                    value={manualPhone}
-                    onChange={(e) => setManualPhone(e.target.value)}
-                    placeholder="e.g., 072 123 4567"
+                    required
+                    value={newClientPhone}
+                    onChange={(e) => setNewClientPhone(e.target.value)}
                     className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid gap-4 md:grid-cols-3">
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                    Event Type / Reason
-                  </label>
-                  <input
-                    type="text"
-                    value={manualPackage}
-                    onChange={(e) => setManualPackage(e.target.value)}
-                    placeholder="e.g., Private Pool Party / Maintenance"
-                    className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                    Agreed Amount (ZAR)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={manualTotal}
-                    onChange={(e) => setManualTotal(Number(e.target.value))}
-                    className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                    Guests
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={80}
-                    value={manualGuests}
-                    onChange={(e) => setManualGuests(Number(e.target.value))}
-                    className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                    Payment Status
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    EVENT TYPE *
                   </label>
                   <select
-                    value={manualPaymentStatus}
-                    onChange={(e) => setManualPaymentStatus(e.target.value)}
+                    value={newEventType}
+                    onChange={(e) => setNewEventType(e.target.value)}
                     className="mt-1 w-full rounded-md border border-[#dcd2c3] bg-white px-3 py-2 text-sm"
                   >
-                    <option value="deposit_paid">50% Deposit Paid</option>
-                    <option value="fully_paid">Fully Paid</option>
-                    <option value="unpaid">Unpaid / Hold</option>
+                    {EVENT_PACKAGES.map((pkg) => (
+                      <option key={pkg.id} value={pkg.label}>
+                        {pkg.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    EVENT DATE *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={newEventDate}
+                    onChange={(e) => setNewEventDate(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    GUESTS (MAX {VENUE_DETAILS.maxGuests}) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={VENUE_DETAILS.maxGuests}
+                    value={newGuestCount}
+                    onChange={(e) => setNewGuestCount(Number(e.target.value))}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    CATERING TIER
+                  </label>
+                  <select
+                    value={newCateringTier}
+                    onChange={(e) => setNewCateringTier(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] bg-white px-3 py-2 text-sm"
+                  >
+                    {CATERING_OPTIONS.map((c) => (
+                      <option key={c.id} value={c.title}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    DECOR THEME
+                  </label>
+                  <select
+                    value={newDecorTheme}
+                    onChange={(e) => setNewDecorTheme(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] bg-white px-3 py-2 text-sm"
+                  >
+                    {DECOR_OPTIONS.map((d) => (
+                      <option key={d.label} value={d.label}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    SOUND SYSTEM
+                  </label>
+                  <select
+                    value={newSoundPackage}
+                    onChange={(e) => setNewSoundPackage(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] bg-white px-3 py-2 text-sm"
+                  >
+                    {SOUND_OPTIONS.map((s) => (
+                      <option key={s.label} value={s.label}>
+                        {s.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
+              <div className="grid gap-4 md:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    BOOKING STATUS
+                  </label>
+                  <select
+                    value={newStatus}
+                    onChange={(e) => setNewStatus(e.target.value as BookingStatus)}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] bg-white px-3 py-2 text-sm"
+                  >
+                    {BOOKING_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    PAYMENT STATUS
+                  </label>
+                  <select
+                    value={newPaymentStatus}
+                    onChange={(e) => setNewPaymentStatus(e.target.value as PaymentStatus)}
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] bg-white px-3 py-2 text-sm"
+                  >
+                    {PAYMENT_STATUSES.map((ps) => (
+                      <option key={ps} value={ps}>
+                        {ps}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                    CATERING / MEAL NOTES
+                  </label>
+                  <input
+                    type="text"
+                    value={newCateringNotes}
+                    onChange={(e) => setNewCateringNotes(e.target.value)}
+                    placeholder="e.g., Wors, chuck, pap + potato salad & chakalaka"
+                    className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#5b5247]">
-                  Internal Notes
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#5b5247]">
+                  NOTES
                 </label>
                 <input
                   type="text"
-                  value={manualNotes}
-                  onChange={(e) => setManualNotes(e.target.value)}
-                  placeholder="Optional notes (e.g., R300 damage deposit paid cash)"
+                  value={newSpecialRequests}
+                  onChange={(e) => setNewSpecialRequests(e.target.value)}
                   className="mt-1 w-full rounded-md border border-[#dcd2c3] px-3 py-2 text-sm"
                 />
               </div>
 
-              <button
-                type="submit"
-                disabled={savingManual}
-                className="w-full rounded-md bg-[#9a6b26] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#82591e] disabled:opacity-60"
-              >
-                {savingManual ? 'Saving to Schedule...' : 'Mark Date Booked / Unavailable'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg bg-[#faf6f0] p-3.5 text-xs">
+                <div>
+                  <span>Calculated Subtotal: </span>
+                  <strong>R {newBookingTotals.estimatedTotal.toLocaleString()}</strong>
+                  <span className="mx-2">•</span>
+                  <span>50% Deposit: </span>
+                  <strong>R {newBookingTotals.depositDueNow.toLocaleString()}</strong>
+                  <span className="mx-2">•</span>
+                  <span>+ R{newBookingTotals.damageDeposit} Refundable Damage Deposit</span>
+                </div>
+                <button
+                  type="submit"
+                  disabled={creatingBooking}
+                  className="rounded-md bg-[#1c1917] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white hover:bg-[#2f2a27] disabled:opacity-50"
+                >
+                  {creatingBooking ? 'Saving...' : 'Save Offline Booking'}
+                </button>
+              </div>
             </form>
-          </div>
-        </div>
+          </section>
+        )}
 
-        {/* Upcoming vs Past Bookings Table */}
-        <div className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
-          <div className="flex flex-col justify-between gap-4 border-b border-[#efe8dd] pb-4 md:flex-row md:items-center">
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveTab('upcoming')}
-                className={`rounded-md px-3.5 py-2 text-xs font-semibold ${
-                  activeTab === 'upcoming'
-                    ? 'bg-[#9a6b26] text-white'
-                    : 'bg-[#faf6f0] text-[#4a4238] hover:bg-[#efe8dd]'
-                }`}
-              >
-                Upcoming Bookings ({upcomingBookings.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('past')}
-                className={`rounded-md px-3.5 py-2 text-xs font-semibold ${
-                  activeTab === 'past'
-                    ? 'bg-[#9a6b26] text-white'
-                    : 'bg-[#faf6f0] text-[#4a4238] hover:bg-[#efe8dd]'
-                }`}
-              >
-                Past Bookings ({pastBookings.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('all')}
-                className={`rounded-md px-3.5 py-2 text-xs font-semibold ${
-                  activeTab === 'all'
-                    ? 'bg-[#9a6b26] text-white'
-                    : 'bg-[#faf6f0] text-[#4a4238] hover:bg-[#efe8dd]'
-                }`}
-              >
-                All Records ({bookings.length})
-              </button>
-            </div>
+        {/* Bookings Filter & Table */}
+        <section className="rounded-xl border border-[#e7dfd3] bg-white p-6 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#efe8dd] pb-4">
+            <h2 className="font-serif text-xl text-[#1f1b16]">Bookings ({filteredBookings.length})</h2>
 
-            <div className="relative w-full md:w-72">
-              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#8c8070]" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search client, phone, ref, date..."
-                className="w-full rounded-md border border-[#dcd2c3] py-2 pr-3 pl-9 text-xs"
-              />
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative">
+                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#8c8072]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search ref, name, phone..."
+                  className="rounded-md border border-[#dcd2c3] py-1.5 pl-8 pr-3 text-xs focus:border-[#9a6b26] focus:outline-none"
+                />
+              </div>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded-md border border-[#dcd2c3] bg-white px-3 py-1.5 text-xs font-medium"
+              >
+                <option value="all">All Statuses</option>
+                {BOOKING_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#efe8dd] text-[11px] font-semibold uppercase tracking-wider text-[#6b6054]">
-                  <th className="py-3 pr-3">Event Date</th>
-                  <th className="py-3 pr-3">Client &amp; Ref</th>
-                  <th className="py-3 pr-3">Package &amp; Guests</th>
-                  <th className="py-3 pr-3">Total &amp; 50% Deposit</th>
-                  <th className="py-3 pr-3">Payment</th>
-                  <th className="py-3 pr-3">Status</th>
-                  <th className="py-3 text-right">Actions</th>
-                  
+                <tr className="border-b border-[#e7dfd3] text-[11px] uppercase tracking-wider text-[#6c6257]">
+                  <th className="py-3 pr-4">Ref &amp; Date</th>
+                  <th className="py-3 pr-4">Client</th>
+                  <th className="py-3 pr-4">Event &amp; Guests</th>
+                  <th className="py-3 pr-4">Subtotal / Deposit</th>
+                  <th className="py-3 pr-4">Booking Status</th>
+                  <th className="py-3">Payment Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#f3ede4]">
-                {displayedBookings.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-8 text-center text-[#6b6054]">
-                      No bookings found in this view.
+              <tbody className="divide-y divide-[#f0eae0]">
+                {filteredBookings.map((b) => (
+                  <tr key={String(b.booking_reference)} className="align-top">
+                    <td className="py-3.5 pr-4">
+                      <div className="font-semibold text-[#1f1b16]">{b.booking_reference}</div>
+                      <div className="text-[#6c6257]">{String(b.event_date || '').slice(0, 10)}</div>
+                    </td>
+                    <td className="py-3.5 pr-4">
+                      <div className="font-medium text-[#1f1b16]">{b.client_name}</div>
+                      <div className="text-[#6c6257]">{b.client_phone}</div>
+                      <div className="text-[#6c6257]">{b.client_email}</div>
+                    </td>
+                    <td className="py-3.5 pr-4">
+                      <div className="font-medium text-[#1f1b16]">{b.event_type}</div>
+                      <div className="text-[#6c6257]">{b.guest_count} guests</div>
+                      {b.catering_tier && (
+                        <div className="text-[11px] text-[#7c7062]">{b.catering_tier}</div>
+                      )}
+                      {b.catering_notes && (
+                        <div className="text-[11px] italic text-[#9a6b26]">{b.catering_notes}</div>
+                      )}
+                    </td>
+                    <td className="py-3.5 pr-4">
+                      <div className="font-semibold text-[#1f1b16]">
+                        R {Number(b.estimated_total || 0).toLocaleString()}
+                      </div>
+                      <div className="text-[#6c6257]">
+                        50% Dep: R {Number(b.deposit_due_now || 0).toLocaleString()}
+                      </div>
+                      <div className="text-[#6c6257]">
+                        Bal: R {Number(b.balance_due || 0).toLocaleString()}
+                      </div>
+                    </td>
+                    <td className="py-3.5 pr-4">
+                      <select
+                        value={b.status}
+                        onChange={(e) =>
+                          handleUpdateBooking(b, { status: e.target.value as BookingStatus })
+                        }
+                        className="rounded border border-[#dcd2c3] bg-white px-2.5 py-1.5 text-xs capitalize"
+                      >
+                        {BOOKING_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3.5">
+                      <select
+                        value={b.payment_status}
+                        onChange={(e) =>
+                          handleUpdateBooking(b, {
+                            payment_status: e.target.value as PaymentStatus,
+                          })
+                        }
+                        className="rounded border border-[#dcd2c3] bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        {PAYMENT_STATUSES.map((ps) => (
+                          <option key={ps} value={ps}>
+                            {ps}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                   </tr>
-                ) : (
-                  displayedBookings.map((b) => {
-                    const total = Number(b.estimated_total || 0);
-                    const damageDeposit = 300;
-                    const serviceAmount = Math.max(0, total - damageDeposit);
-                    const deposit = Math.round(serviceAmount * 0.5);
-                    const cleanPhone = (b.client_phone || '').replace(/\D/g, '');
-                    const waPhone = cleanPhone.startsWith('0')
-                      ? `27${cleanPhone.slice(1)}`
-                      : cleanPhone;
+                ))}
 
-                    return (
-                      <tr key={b.id} className="hover:bg-[#faf8f5]">
-                        <td className="py-3 pr-3 font-semibold text-[#1a1a1a]">
-                          <span className="inline-flex items-center gap-1">
-                            <CalendarIcon className="h-3.5 w-3.5 text-[#9a6b26]" />
-                            {String(b.event_date).slice(0, 10)}
-                          </span>
-                        </td>
-                        <td className="py-3 pr-3">
-                          <div className="font-semibold text-[#1a1a1a]">{b.client_name}</div>
-                          <div className="text-[11px] text-[#6b6054]">
-                            {b.client_phone} • {b.booking_reference || `#${b.id}`}
-                          </div>
-                        </td>
-                        <td className="py-3 pr-3">
-                          <div className="font-medium text-[#1a1a1a]">{b.event_package}</div>
-                          <div className="text-[11px] text-[#6b6054]">{b.guest_count} guests</div>
-                        </td>
-                        <td className="py-3 pr-3">
-                          <div className="font-semibold text-[#1a1a1a]">
-                            R {total.toLocaleString()}
-                          </div>
-                          <div className="text-[11px] text-[#6b6054]">
-                            50%: R {deposit.toLocaleString()}
-                          </div>
-                        </td>
-                        <td className="py-3 pr-3">
-                          <select
-                            value={b.payment_status || 'unpaid'}
-                            onChange={(e) =>
-                              handleStatusUpdate(b.id, { paymentStatus: e.target.value })
-                            }
-                            className="rounded border border-[#dcd2c3] bg-white px-2 py-1 text-xs"
-                          >
-                            <option value="unpaid">Unpaid</option>
-                            <option value="deposit_paid">Deposit Paid</option>
-                            <option value="fully_paid">Fully Paid</option>
-                            <option value="damage_refunded">Damage Deposit Refunded</option>
-                          </select>
-                        </td>
-
-                        <td className="py-3 pr-3">
-                          <select
-                            value={b.status || 'pending'}
-                            onChange={(e) => handleStatusUpdate(b.id, { status: e.target.value })}
-                            className="rounded border border-[#dcd2c3] bg-white px-2 py-1 text-xs"
-                          >
-                            <option value="pending">Pending</option>
-                            <option value="confirmed">Confirmed (Blocks Date)</option>
-                            <option value="completed">Completed</option>
-                            <option value="cancelled">Cancelled (Frees Date)</option>
-                          </select>
-                        </td>
-                        <td className="py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {waPhone && (
-                              <a
-                                href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
-                                  `Hello ${b.client_name}, following up on your Nojozi Venue booking (${
-                                    b.booking_reference || `#${b.id}`
-                                  }) for ${String(b.event_date).slice(0, 10)}.`
-                                )}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title="WhatsApp Client"
-                                className="rounded border border-[#dcd2c3] p-1.5 text-[#1f512b] hover:bg-[#eef8ef]"
-                              >
-                                <MessageCircle className="h-3.5 w-3.5" />
-                              </a>
-                            )}
-                            <button
-                              type="button"
-                              title="Download Invoice PDF"
-                              onClick={() =>
-                                downloadInvoicePdf({
-                                  bookingReference: b.booking_reference || `NJZ-${b.id}`,
-                                  issueDate: new Date().toLocaleDateString('en-ZA'),
-                                  clientName: b.client_name,
-                                  clientEmail: b.client_email || '',
-                                  clientPhone: b.client_phone || '',
-                                  eventPackageLabel: b.event_package,
-                                  eventDate: String(b.event_date).slice(0, 10),
-                                  guestCount: Number(b.guest_count || 1),
-                                  cateringTitle: b.catering_tier || 'Standard',
-                                  decorLabel: b.decor_theme || 'Standard',
-                                  soundLabel: b.sound_package || 'Standard',
-                                  venueCost: total,
-                                  cateringCost: 0,
-                                  decorCost: 0,
-                                  soundCost: 0,
-                                  extrasCost: 0,
-                                  estimatedTotal: total,
-                                  depositDueNow: deposit,
-                                  damageDeposit: 300,
-                                  totalUpfrontDue: deposit + 300,
-                                  balanceDue: total - deposit,
-                                })
-                              }
-                              className="rounded border border-[#dcd2c3] p-1.5 text-[#9a6b26] hover:bg-[#faf6f0]"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
+                {!loadingBookings && filteredBookings.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-xs text-[#6c6257]">
+                      No bookings match your current filter.
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
